@@ -59,7 +59,7 @@ import { downloadOrderControlPdf } from "@/lib/order-pdf";
 import { formatMoney, formatNumber, convertAmount, getCurrencyEquivalents, CURRENCIES, setSystemCurrency, getSystemCurrency } from "@/lib/currency";
 
 type Variant = { id: number; product_id: number; size: string; stock: number };
-type Product = { id: number; sku: string; barcode: string; name: string; brand: string; category: string; color: string; gender: string; cost: number; retail_price: number; wholesale_price: number; min_stock: number; total_stock: number; image_url?: string; images?: string[]; variants: Variant[] };
+type Product = { id: number; sku: string; barcode: string; name: string; brand: string; category: string; color: string; gender: string; cost: number; retail_price: number; wholesale_price: number; cost_currency?: string; cost_original?: number; wholesale_currency?: string; wholesale_original?: number; retail_currency?: string; retail_original?: number; min_stock: number; total_stock: number; image_url?: string; images?: string[]; variants: Variant[] };
 type Party = { id: number; name: string; type?: string; phone: string; email?: string; balance: number; credit_limit?: number; contact?: string; document?: string; city?: string; address?: string; notes?: string; created_at?: string; bank_info?: string; category?: string };
 type Sale = { id: number; receipt_no: string; customer_id?: string; customer_name?: string; channel: string; total: number; paid_amount?: number; debt_amount?: number; pending_amount?: number; payment_method: string; status: string; created_at: string; bank_account_id?: string; bank_account_name?: string; subtotal?: number; discount?: number; discount_percent?: number; additional_charge?: number; additional_charge_description?: string; cashier_id?: string; cashier_name?: string; currency?: string };
 type Movement = { id: number | string; type: "ingreso" | "egreso"; category: string; amount: number; description: string; reference: string; created_at: string };
@@ -755,7 +755,7 @@ export default function StoreApp({
           if (fresh && Array.isArray(fresh.products)) {
             setData(fresh as StoreData);
           }
-        }).catch(() => {});
+        }).catch(() => { });
       } else if (nextData && Array.isArray(nextData.products)) {
         setData(nextData as StoreData);
         if (body.action === "save_settings" && body.themeDefault) {
@@ -1125,8 +1125,8 @@ export default function StoreApp({
           <Button
             variant={section === "tienda" ? "default" : "outline"}
             className={`hidden h-11 shrink-0 rounded-xl gap-2 font-bold sm:flex ${section === "tienda"
-                ? "bg-secondary text-secondary-foreground border-secondary hover:bg-secondary/80 shadow-xs"
-                : "border-border text-foreground hover:bg-secondary/60"
+              ? "bg-secondary text-secondary-foreground border-secondary hover:bg-secondary/80 shadow-xs"
+              : "border-border text-foreground hover:bg-secondary/60"
               }`}
             onClick={() => setSection("tienda")}
           >
@@ -1614,8 +1614,8 @@ export default function StoreApp({
             <Badge
               variant="outline"
               className={`text-[9px] font-extrabold uppercase px-1.5 py-0 rounded-md ${newOrderAlert.channel === "mayorista"
-                  ? "border-amber-500/40 text-amber-300 bg-amber-500/10"
-                  : "border-indigo-500/40 text-indigo-300 bg-indigo-500/10"
+                ? "border-amber-500/40 text-amber-300 bg-amber-500/10"
+                : "border-indigo-500/40 text-indigo-300 bg-indigo-500/10"
                 }`}
             >
               {newOrderAlert.channel || "Web"}
@@ -2115,8 +2115,8 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
                   type="button"
                   onClick={() => setStockFilter(tab.id)}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${active
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
                     }`}
                 >
                   <span>{tab.label}</span>
@@ -2219,8 +2219,8 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
                             <span
                               key={v.id}
                               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold border ${hasStock
-                                  ? "bg-sky-500/15 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200 border-sky-500/30"
-                                  : "bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300 border-rose-500/30"
+                                ? "bg-sky-500/15 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200 border-sky-500/30"
+                                : "bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300 border-rose-500/30"
                                 }`}
                             >
                               {label}
@@ -2230,19 +2230,34 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
                       </div>
                     </TableCell>
                     <TableCell className="py-3 text-sm font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {money(unitCost)}
+                      <div>{money(unitCost)}</div>
+                      {p.cost_currency && p.cost_currency !== (data.settings?.currency || "ARS") && Number(p.cost_original) > 0 && (
+                        <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                          {formatMoney(p.cost_original, p.cost_currency)}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="py-3 font-extrabold text-sm text-foreground whitespace-nowrap">
-                      {money(effectiveRetail)}
+                      <div>{money(effectiveRetail)}</div>
+                      {p.retail_currency && p.retail_currency !== (data.settings?.currency || "ARS") && Number(p.retail_original) > 0 && (
+                        <div className="text-[10px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatMoney(p.retail_original, p.retail_currency)}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="py-3 text-sm font-medium text-muted-foreground dark:text-slate-300 whitespace-nowrap">
-                      {money(effectiveWholesale)}
+                      <div>{money(effectiveWholesale)}</div>
+                      {p.wholesale_currency && p.wholesale_currency !== (data.settings?.currency || "ARS") && Number(p.wholesale_original) > 0 && (
+                        <div className="text-[10px] font-mono text-orange-600 dark:text-orange-400">
+                          {formatMoney(p.wholesale_original, p.wholesale_currency)}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="py-3">
                       <span
                         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-extrabold border ${margin >= 0
-                            ? "bg-emerald-500/20 text-emerald-700 dark:bg-emerald-400/25 dark:text-emerald-200 border-emerald-500/30"
-                            : "bg-rose-500/20 text-rose-700 dark:bg-rose-400/25 dark:text-rose-200 border-rose-500/30"
+                          ? "bg-emerald-500/20 text-emerald-700 dark:bg-emerald-400/25 dark:text-emerald-200 border-emerald-500/30"
+                          : "bg-rose-500/20 text-rose-700 dark:bg-rose-400/25 dark:text-rose-200 border-rose-500/30"
                           }`}
                       >
                         {margin}%
@@ -2480,8 +2495,8 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
               type="button"
               onClick={() => handleChangeViewMode("grid")}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${viewMode === "grid"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
               title="Vista en cuadrícula de tarjetas"
             >
@@ -2492,8 +2507,8 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
               type="button"
               onClick={() => handleChangeViewMode("list")}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${viewMode === "list"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
               title="Vista en lista compacta"
             >
@@ -2584,8 +2599,8 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
                   type="button"
                   onClick={() => setStockFilter(tab.id)}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-all cursor-pointer ${active
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted"
                     }`}
                 >
                   <span>{tab.label}</span>
@@ -2668,10 +2683,10 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
                       }}
                       disabled={isCashier && v.stock <= 0}
                       className={`rounded-xl border p-3 text-center transition ${isCashier
-                          ? canSell
-                            ? "hover:-translate-y-0.5 hover:shadow hover:border-primary/50 cursor-pointer"
-                            : "cursor-not-allowed opacity-50"
-                          : "hover:-translate-y-0.5 hover:shadow cursor-pointer"
+                        ? canSell
+                          ? "hover:-translate-y-0.5 hover:shadow hover:border-primary/50 cursor-pointer"
+                          : "cursor-not-allowed opacity-50"
+                        : "hover:-translate-y-0.5 hover:shadow cursor-pointer"
                         } ${v.stock === 0
                           ? "border-red-200 bg-red-50 dark:bg-red-950/20"
                           : v.stock <= 2
@@ -2781,10 +2796,10 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
                                 }}
                                 disabled={isCashier && v.stock <= 0}
                                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition ${isCashier
-                                    ? canSell
-                                      ? "hover:border-primary cursor-pointer"
-                                      : "cursor-not-allowed opacity-50"
-                                    : "hover:border-primary cursor-pointer"
+                                  ? canSell
+                                    ? "hover:border-primary cursor-pointer"
+                                    : "cursor-not-allowed opacity-50"
+                                  : "hover:border-primary cursor-pointer"
                                   } ${v.stock === 0
                                     ? "border-rose-500/30 bg-rose-500/15 text-rose-600 dark:text-rose-300"
                                     : v.stock <= 2
@@ -3004,16 +3019,16 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
     {/* Hero Card: Estado del Turno de Caja en Vivo (solo en mostrador y turnos) */}
     {cashTab !== "caja_chica" && (
       <Card className={`mb-6 border-2 overflow-hidden shadow-sm transition-all ${activeShift
-          ? "border-emerald-500/40 bg-gradient-to-br from-emerald-500/10 via-card to-card"
-          : "border-amber-500/40 bg-gradient-to-br from-amber-500/10 via-card to-card"
+        ? "border-emerald-500/40 bg-gradient-to-br from-emerald-500/10 via-card to-card"
+        : "border-amber-500/40 bg-gradient-to-br from-amber-500/10 via-card to-card"
         }`}>
         <CardContent className="p-4 sm:p-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider ${activeShift
-                    ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 shadow-xs"
-                    : "bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 shadow-xs"
+                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 shadow-xs"
+                  : "bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40 shadow-xs"
                   }`}>
                   <span className={`size-2.5 rounded-full ${activeShift ? "bg-emerald-500 animate-pulse" : "bg-amber-500 animate-ping"}`} />
                   {activeShift ? `Caja Abierta · Turno #${activeShift.shift_number || 1}` : "Caja Cerrada"}
@@ -3114,8 +3129,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
           type="button"
           onClick={() => setCashTab("movimientos")}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${cashTab === "movimientos"
-              ? "bg-card text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
+            ? "bg-card text-foreground shadow-sm"
+            : "text-muted-foreground hover:text-foreground"
             }`}
         >
           <Coins className="size-3.5" />
@@ -3125,8 +3140,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
           type="button"
           onClick={() => setCashTab("turnos")}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${cashTab === "turnos"
-              ? "bg-card text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
+            ? "bg-card text-foreground shadow-sm"
+            : "text-muted-foreground hover:text-foreground"
             }`}
         >
           <History className="size-3.5" />
@@ -3137,8 +3152,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
             type="button"
             onClick={() => setCashTab("caja_chica")}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${cashTab === "caja_chica"
-                ? "bg-card text-primary shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+              ? "bg-card text-primary shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
               }`}
           >
             <Wallet className="size-3.5 text-primary" />
@@ -3221,8 +3236,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
                 type="button"
                 onClick={() => setMovementFilter("todos")}
                 className={`px-2.5 py-1 rounded-lg font-bold transition-all ${movementFilter === "todos"
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
                   }`}
               >
                 Todos ({unifiedMovements.length})
@@ -3231,8 +3246,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
                 type="button"
                 onClick={() => setMovementFilter("efectivo")}
                 className={`px-2.5 py-1 rounded-lg font-bold transition-all ${movementFilter === "efectivo"
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
                   }`}
               >
                 💵 Solo Efectivo
@@ -3241,8 +3256,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
                 type="button"
                 onClick={() => setMovementFilter("digital")}
                 className={`px-2.5 py-1 rounded-lg font-bold transition-all ${movementFilter === "digital"
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
                   }`}
               >
                 💳 Solo Digital
@@ -3284,8 +3299,8 @@ function Cash({ data, setModal, onEdit, onDelete, onViewReceipt, isCashier, onOp
                           <Badge
                             variant="outline"
                             className={`text-[10px] font-bold ${isDigital
-                                ? "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
-                                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              ? "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                               }`}
                           >
                             {isDigital ? "💳 " : "💵 "}
@@ -3687,8 +3702,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
               type="button"
               onClick={() => setReportTab("ventas")}
               className={`rounded-lg px-3 py-1.5 transition-all ${reportTab === "ventas"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               IVA Ventas
@@ -3697,8 +3712,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
               type="button"
               onClick={() => setReportTab("compras")}
               className={`rounded-lg px-3 py-1.5 transition-all ${reportTab === "compras"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               IVA Compras
@@ -3707,8 +3722,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
               type="button"
               onClick={() => setReportTab("posicion")}
               className={`rounded-lg px-3 py-1.5 transition-all ${reportTab === "posicion"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Liquidación AFIP
@@ -3717,8 +3732,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
               type="button"
               onClick={() => setReportTab("comercial")}
               className={`rounded-lg px-3 py-1.5 transition-all ${reportTab === "comercial"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Rendimiento
@@ -3727,8 +3742,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
               type="button"
               onClick={() => setReportTab("cajas")}
               className={`rounded-lg px-3 py-1.5 transition-all ${reportTab === "cajas"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Cierres Z / Cajas
@@ -3859,8 +3874,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
                   type="button"
                   onClick={() => setFilterType(tab.id)}
                   className={`text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 transition-all ${filterType === tab.id
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-muted/60 text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   {tab.label}
@@ -3914,12 +3929,12 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
                       <TableRow key={s.id} className="hover:bg-muted/30">
                         <TableCell className="text-center">
                           <span className={`inline-grid size-7 place-items-center rounded-lg font-black font-serif text-xs ${s.computedLetter === "A"
-                              ? "bg-blue-600 text-white"
-                              : s.computedLetter === "B"
-                                ? "bg-emerald-600 text-white"
-                                : s.computedLetter === "C"
-                                  ? "bg-amber-600 text-white"
-                                  : "bg-slate-700 text-white"
+                            ? "bg-blue-600 text-white"
+                            : s.computedLetter === "B"
+                              ? "bg-emerald-600 text-white"
+                              : s.computedLetter === "C"
+                                ? "bg-amber-600 text-white"
+                                : "bg-slate-700 text-white"
                             }`}>
                             {s.computedLetter}
                           </span>
@@ -4069,8 +4084,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
                   type="button"
                   onClick={() => setPurchaseFilterType(tab.id)}
                   className={`text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 transition-all ${purchaseFilterType === tab.id
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-muted/60 text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   {tab.label}
@@ -4124,12 +4139,12 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
                       <TableRow key={m.id} className="hover:bg-muted/30">
                         <TableCell className="text-center">
                           <span className={`inline-grid size-7 place-items-center rounded-lg font-black font-serif text-xs ${m.computedLetter === "A"
-                              ? "bg-blue-600 text-white"
-                              : m.computedLetter === "B"
-                                ? "bg-emerald-600 text-white"
-                                : m.computedLetter === "C"
-                                  ? "bg-amber-600 text-white"
-                                  : "bg-slate-700 text-white"
+                            ? "bg-blue-600 text-white"
+                            : m.computedLetter === "B"
+                              ? "bg-emerald-600 text-white"
+                              : m.computedLetter === "C"
+                                ? "bg-amber-600 text-white"
+                                : "bg-slate-700 text-white"
                             }`}>
                             {m.computedLetter}
                           </span>
@@ -4160,8 +4175,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
                         </TableCell>
                         <TableCell className="text-center">
                           <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold ${m.payment_status === "pagada"
-                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40"
-                              : "bg-amber-50 text-amber-700 dark:bg-amber-950/40"
+                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40"
+                            : "bg-amber-50 text-amber-700 dark:bg-amber-950/40"
                             }`}>
                             {m.payment_status === "pagada" ? "Pagada" : "Cta. Cte."}
                           </span>
@@ -4209,8 +4224,8 @@ function Reports({ data, onSelectSale, onDeleteSale, onViewShift, onDeleteShift 
             </Card>
 
             <Card className={`border-2 shadow-sm ${saldoIva > 0
-                ? "border-amber-500 bg-amber-500/10 text-amber-950 dark:text-amber-100"
-                : "border-emerald-500 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100"
+              ? "border-amber-500 bg-amber-500/10 text-amber-950 dark:text-amber-100"
+              : "border-emerald-500 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100"
               }`}>
               <CardContent className="p-5 space-y-2">
                 <div className="flex items-center justify-between">
@@ -4972,8 +4987,8 @@ function SalesPOSConfigured({
           type="button"
           onClick={() => setChannel("minorista")}
           className={`rounded-lg px-3.5 h-10 text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 ${channel === "minorista"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
+            ? "bg-primary text-primary-foreground shadow-sm"
+            : "text-muted-foreground hover:text-foreground"
             }`}
         >
           <ShoppingBag className="size-3.5" />
@@ -4983,8 +4998,8 @@ function SalesPOSConfigured({
           type="button"
           onClick={() => setChannel("mayorista")}
           className={`rounded-lg px-3.5 h-10 text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 ${channel === "mayorista"
-              ? "bg-orange-600 text-white shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
+            ? "bg-orange-600 text-white shadow-sm"
+            : "text-muted-foreground hover:text-foreground"
             }`}
         >
           <Tags className="size-3.5" />
@@ -5600,8 +5615,8 @@ function SalesPOSConfigured({
                       type="button"
                       onClick={() => handlePercentChange(pct)}
                       className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${isActive && (pct > 0 || (pct === 0 && discount === 0))
-                          ? "bg-primary text-primary-foreground border-primary font-bold"
-                          : "bg-background/80 hover:bg-muted text-muted-foreground border-border/60"
+                        ? "bg-primary text-primary-foreground border-primary font-bold"
+                        : "bg-background/80 hover:bg-muted text-muted-foreground border-border/60"
                         }`}
                     >
                       {pct === 0 ? "Sin desc." : `${pct}%`}
@@ -5659,8 +5674,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => setAdditionalChargeDescription(tag)}
                   className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${additionalChargeDescription === tag
-                      ? "bg-primary text-primary-foreground border-primary font-bold"
-                      : "bg-background/80 hover:bg-muted text-muted-foreground border-border/60"
+                    ? "bg-primary text-primary-foreground border-primary font-bold"
+                    : "bg-background/80 hover:bg-muted text-muted-foreground border-border/60"
                     }`}
                 >
                   {tag}
@@ -5702,8 +5717,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => handleSelectInvoiceType(type.id as any)}
                   className={`py-1.5 px-1 rounded-md text-center transition-all cursor-pointer ${invoiceType === type.id
-                      ? "bg-primary text-primary-foreground font-black shadow-xs"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted font-medium"
+                    ? "bg-primary text-primary-foreground font-black shadow-xs"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted font-medium"
                     }`}
                   title={type.desc}
                 >
@@ -5717,8 +5732,8 @@ function SalesPOSConfigured({
 
             {invoiceType === "A" && (
               <div className={`p-2 rounded-lg text-xs border ${selectedCustomer?.vat_condition === "Responsable Inscripto" && selectedCustomer?.document
-                  ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
-                  : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30"
+                ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
+                : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30"
                 }`}>
                 <p className="font-semibold flex items-center gap-1.5">
                   <span>{selectedCustomer?.vat_condition === "Responsable Inscripto" && selectedCustomer?.document ? "✓" : "⚠"} Factura A:</span>
@@ -5767,8 +5782,8 @@ function SalesPOSConfigured({
                         type="button"
                         onClick={() => setVatRate(rate)}
                         className={`text-[10px] px-2 py-0.5 rounded-md border font-bold transition-colors cursor-pointer ${vatRate === rate
-                            ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                            : "bg-background hover:bg-muted text-muted-foreground border-border/60"
+                          ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                          : "bg-background hover:bg-muted text-muted-foreground border-border/60"
                           }`}
                       >
                         {rate}%
@@ -5800,8 +5815,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => handleCurrencyChange("ARS")}
                   className={`rounded-md px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${saleCurrency === "ARS"
-                      ? "bg-primary text-primary-foreground shadow"
-                      : "text-muted-foreground hover:text-foreground"
+                    ? "bg-primary text-primary-foreground shadow"
+                    : "text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   🇦🇷 $ ARS
@@ -5810,8 +5825,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => handleCurrencyChange("BRL")}
                   className={`rounded-md px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${saleCurrency === "BRL"
-                      ? "bg-emerald-600 text-white shadow"
-                      : "text-muted-foreground hover:text-foreground"
+                    ? "bg-emerald-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   🇧🇷 R$ BRL
@@ -5820,8 +5835,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => handleCurrencyChange("MIXTO")}
                   className={`rounded-md px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${saleCurrency === "MIXTO"
-                      ? "bg-purple-600 text-white shadow"
-                      : "text-muted-foreground hover:text-foreground"
+                    ? "bg-purple-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground"
                     }`}
                   title="Cobrar una parte en Pesos y otra parte en Reales"
                 >
@@ -6053,10 +6068,10 @@ function SalesPOSConfigured({
               </div>
               <div className="text-right">
                 <span className={`text-3xl font-black tracking-tight ${saleCurrency === "BRL"
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : saleCurrency === "MIXTO"
-                      ? "text-purple-700 dark:text-purple-300"
-                      : "text-foreground"
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : saleCurrency === "MIXTO"
+                    ? "text-purple-700 dark:text-purple-300"
+                    : "text-foreground"
                   }`}>
                   {formatCurr(currentTotal)}
                 </span>
@@ -6722,10 +6737,10 @@ function SalesPOSConfigured({
           <Button
             id="pos-checkout-btn"
             className={`h-12 w-full rounded-xl text-base font-bold shadow-md transition-all ${saleStatus === "pagada"
-                ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                : saleStatus === "pago_parcial"
-                  ? "bg-amber-600 hover:bg-amber-700 text-white"
-                  : "bg-slate-900 hover:bg-slate-800 text-white"
+              ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+              : saleStatus === "pago_parcial"
+                ? "bg-amber-600 hover:bg-amber-700 text-white"
+                : "bg-slate-900 hover:bg-slate-800 text-white"
               }`}
             disabled={!cart.length || busy || (pendingAmount > 0 && !customerId) || (invoiceType === "A" && (!selectedCustomer || selectedCustomer.vat_condition !== "Responsable Inscripto" || !selectedCustomer.document))}
             onClick={() => closeSale(paidAmount, {
@@ -6825,8 +6840,8 @@ function SalesPOSConfigured({
               setPettyCategory("Gastos de Local / Mantenimiento");
             }}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all ${pettySubMode === "egreso"
-                ? "bg-rose-500 text-white shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+              ? "bg-rose-500 text-white shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
               }`}
           >
             <Minus className="size-3.5" />
@@ -6839,8 +6854,8 @@ function SalesPOSConfigured({
               setPettyCategory("Aporte de Capital / Fondeo Dueño");
             }}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all ${pettySubMode === "ingreso"
-                ? "bg-emerald-600 text-white shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+              ? "bg-emerald-600 text-white shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
               }`}
           >
             <Plus className="size-3.5" />
@@ -6858,8 +6873,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => setPettyCurrency("ARS")}
                   className={`px-2.5 py-0.5 rounded-md transition-all ${pettyCurrency === "ARS"
-                      ? "bg-card text-foreground shadow-xs font-extrabold"
-                      : "text-muted-foreground hover:text-foreground"
+                    ? "bg-card text-foreground shadow-xs font-extrabold"
+                    : "text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   $ ARS
@@ -6868,8 +6883,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => setPettyCurrency("BRL")}
                   className={`px-2.5 py-0.5 rounded-md transition-all ${pettyCurrency === "BRL"
-                      ? "bg-card text-foreground shadow-xs font-extrabold"
-                      : "text-muted-foreground hover:text-foreground"
+                    ? "bg-card text-foreground shadow-xs font-extrabold"
+                    : "text-muted-foreground hover:text-foreground"
                     }`}
                 >
                   R$ BRL
@@ -6920,8 +6935,8 @@ function SalesPOSConfigured({
                   type="button"
                   onClick={() => setPettyCategory(cat)}
                   className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-all ${pettyCategory === cat
-                      ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                      : "bg-muted hover:bg-muted/80 text-muted-foreground"
+                    ? "bg-primary text-primary-foreground font-bold shadow-xs"
+                    : "bg-muted hover:bg-muted/80 text-muted-foreground"
                     }`}
                 >
                   {cat}
@@ -6992,8 +7007,8 @@ function SalesPOSConfigured({
                 size="sm"
                 disabled={pettyBusy || !pettyAmount || parseFloat(pettyAmount) <= 0}
                 className={`h-9 text-xs font-bold gap-1.5 ${pettySubMode === "egreso"
-                    ? "bg-rose-600 hover:bg-rose-700 text-white"
-                    : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                  ? "bg-rose-600 hover:bg-rose-700 text-white"
+                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
                   }`}
               >
                 {pettyBusy ? "Guardando..." : pettySubMode === "egreso" ? "Guardar Gasto" : "Guardar Ingreso"}
@@ -7045,8 +7060,8 @@ function CatalogConfigured({ data, products }: any) {
               type="button"
               onClick={() => setCatalogMode("wholesale")}
               className={`rounded-lg px-3 py-1.5 transition-all ${catalogMode === "wholesale"
-                  ? "bg-orange-600 text-white shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-orange-600 text-white shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Precios Mayoristas
@@ -7055,8 +7070,8 @@ function CatalogConfigured({ data, products }: any) {
               type="button"
               onClick={() => setCatalogMode("retail")}
               className={`rounded-lg px-3 py-1.5 transition-all ${catalogMode === "retail"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Precios Minoristas
@@ -7065,8 +7080,8 @@ function CatalogConfigured({ data, products }: any) {
               type="button"
               onClick={() => setCatalogMode("both")}
               className={`rounded-lg px-3 py-1.5 transition-all ${catalogMode === "both"
-                  ? "bg-card text-foreground shadow-xs font-extrabold"
-                  : "text-muted-foreground hover:text-foreground"
+                ? "bg-card text-foreground shadow-xs font-extrabold"
+                : "text-muted-foreground hover:text-foreground"
                 }`}
             >
               Ambas Listas

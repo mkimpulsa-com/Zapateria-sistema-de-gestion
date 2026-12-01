@@ -292,6 +292,11 @@ export function ProductDetailModal({
                   <span className="text-xl font-black text-foreground mt-0.5 block">
                     {money(retailPrice)}
                   </span>
+                  {product.retail_currency && product.retail_currency !== currency && Number(product.retail_original) > 0 && (
+                    <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 block">
+                      Original: {formatMoney(product.retail_original, product.retail_currency)}
+                    </span>
+                  )}
                   {!isCashier && (
                     <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-1 block">
                       Margen: {retailMarginPct}% ({money(retailMarginAmt)})
@@ -307,6 +312,11 @@ export function ProductDetailModal({
                   <span className="text-xl font-black text-foreground mt-0.5 block">
                     {money(wholesalePrice)}
                   </span>
+                  {product.wholesale_currency && product.wholesale_currency !== currency && Number(product.wholesale_original) > 0 && (
+                    <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300 block">
+                      Original: {formatMoney(product.wholesale_original, product.wholesale_currency)}
+                    </span>
+                  )}
                   {!isCashier && (
                     <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-1 block">
                       Margen: {wholesaleMarginPct}% ({money(wholesaleMarginAmt)})
@@ -323,6 +333,11 @@ export function ProductDetailModal({
                     <span className="text-xl font-black text-foreground mt-0.5 block">
                       {money(cost)}
                     </span>
+                    {product.cost_currency && product.cost_currency !== currency && Number(product.cost_original) > 0 && (
+                      <span className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400 block">
+                        Original: {formatMoney(product.cost_original, product.cost_currency)}
+                      </span>
+                    )}
                     <span className="text-[11px] text-muted-foreground mt-1 block">
                       Stock al costo: {money(totalCostValue)}
                     </span>

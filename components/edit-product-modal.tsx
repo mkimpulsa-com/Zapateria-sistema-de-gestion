@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { ProductImageUpload } from "@/components/product-image-upload";
 import { BarcodeInputScanner } from "@/components/barcode-input-scanner";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, convertAmount } from "@/lib/currency";
 
 interface VariantItem {
   id?: string;
@@ -78,10 +78,28 @@ export function EditProductModal({
   const [isCustomVat, setIsCustomVat] = useState<boolean>(false);
   const [barcode, setBarcode] = useState<string>("");
 
-  const currency = (settings?.currency === "BRL" ? "BRL" : "ARS");
+  const currency: "ARS" | "BRL" = settings?.currency === "BRL" ? "BRL" : "ARS";
   const isArs = currency === "ARS";
   const currLabel = isArs ? "$ AR" : "R$ BRL";
   const rateArs = Number(settings?.exchange_rate_ars || settings?.exchange_rate_brl) || 250;
+
+  const [costCurrency, setCostCurrency] = useState<"ARS" | "BRL">(currency);
+  const [wholesaleCurrency, setWholesaleCurrency] = useState<"ARS" | "BRL">(currency);
+  const [retailCurrency, setRetailCurrency] = useState<"ARS" | "BRL">(currency);
+
+  const toBase = (amount: number, from: "ARS" | "BRL") =>
+    convertAmount({ amount, from, to: currency, rates: { exchange_rate_ars: rateArs } });
+
+  const toOther = (amount: number, from: "ARS" | "BRL") => {
+    const other: "ARS" | "BRL" = from === "ARS" ? "BRL" : "ARS";
+    return convertAmount({ amount, from, to: other, rates: { exchange_rate_ars: rateArs } });
+  };
+
+  const setAllCurrencies = (c: "ARS" | "BRL") => {
+    setCostCurrency(c);
+    setWholesaleCurrency(c);
+    setRetailCurrency(c);
+  };
 
   const categoryNames = useMemo(() => {
     const list: string[] = [];
@@ -116,15 +134,21 @@ export function EditProductModal({
       setIsSimple(simpleCheck);
       setSimpleStock(simpleCheck ? vars[0].stock : (product.total_stock || 0));
 
-      setCost(Number(product.cost) || 0);
-      setWholesalePrice(Number(product.wholesale_price) || 0);
-      setRetailPrice(Number(product.retail_price) || 0);
+      const cCurr: "ARS" | "BRL" = product.cost_currency === "BRL" ? "BRL" : product.cost_currency === "ARS" ? "ARS" : currency;
+      const wCurr: "ARS" | "BRL" = product.wholesale_currency === "BRL" ? "BRL" : product.wholesale_currency === "ARS" ? "ARS" : currency;
+      const rCurr: "ARS" | "BRL" = product.retail_currency === "BRL" ? "BRL" : product.retail_currency === "ARS" ? "ARS" : currency;
+      setCostCurrency(cCurr);
+      setWholesaleCurrency(wCurr);
+      setRetailCurrency(rCurr);
+      setCost(product.cost_currency && product.cost_original !== undefined ? Number(product.cost_original) || 0 : Number(product.cost) || 0);
+      setWholesalePrice(product.wholesale_currency && product.wholesale_original !== undefined ? Number(product.wholesale_original) || 0 : Number(product.wholesale_price) || 0);
+      setRetailPrice(product.retail_currency && product.retail_original !== undefined ? Number(product.retail_original) || 0 : Number(product.retail_price) || 0);
       setBarcode(String(product.barcode || ""));
       const initialVat = Number(product.vat_rate !== undefined ? product.vat_rate : (settings?.default_vat_rate !== undefined ? settings.default_vat_rate : 0));
       setVatRate(initialVat);
       setIsCustomVat(![0, 10.5, 21, 27].includes(initialVat));
     }
-  }, [product, settings?.default_vat_rate]);
+  }, [product, settings?.default_vat_rate, currency]);
 
   if (!product) return null;
 
@@ -211,10 +235,23 @@ export function EditProductModal({
       imagesList = [String(data.imageUrl)];
     }
 
+    const costBaseVal = toBase(cost, costCurrency);
+    const wholesaleBaseVal = toBase(wholesalePrice, wholesaleCurrency);
+    const retailBaseVal = toBase(retailPrice, retailCurrency);
+
     const payload = {
       action: "edit_product",
       productId: product.id,
       ...data,
+      cost: costBaseVal,
+      wholesalePrice: wholesaleBaseVal,
+      retailPrice: retailBaseVal,
+      costCurrency,
+      costOriginal: Number(cost) || 0,
+      wholesaleCurrency,
+      wholesaleOriginal: Number(wholesalePrice) || 0,
+      retailCurrency,
+      retailOriginal: Number(retailPrice) || 0,
       barcode: barcode.trim(),
       vatRate: isNaN(Number(vatRate)) ? 0 : Number(vatRate),
       images: imagesList,
@@ -230,8 +267,10 @@ export function EditProductModal({
     }
   };
 
-  const marginAmount = retailPrice - cost;
-  const marginPercent = cost > 0 ? Math.round((marginAmount / cost) * 100) : 0;
+  const costBase = toBase(cost, costCurrency);
+  const retailBase = toBase(retailPrice, retailCurrency);
+  const marginAmount = retailBase - costBase;
+  const marginPercent = costBase > 0 ? Math.round((marginAmount / costBase) * 100) : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -366,7 +405,7 @@ export function EditProductModal({
 
           {/* SECCIÓN 2: PRECIOS */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="flex size-5 items-center justify-center rounded-md bg-primary/10 text-[11px] font-black text-primary">
                   2
@@ -374,27 +413,82 @@ export function EditProductModal({
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Precios y rentabilidad
                 </h3>
+                <span className="text-[10px] font-mono font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
+                  1 R$ = ${rateArs.toLocaleString("es-AR")} ARS
+                </span>
               </div>
-              {cost > 0 && retailPrice > 0 && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-muted-foreground">Margen:</span>
-                  <span
-                    className={`font-bold px-2 py-0.5 rounded-md ${
-                      marginAmount >= 0
-                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                        : "bg-red-500/10 text-red-600"
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setAllCurrencies("ARS")}
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                      costCurrency === "ARS" && wholesaleCurrency === "ARS" && retailCurrency === "ARS"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background hover:bg-muted text-muted-foreground border-border"
                     }`}
                   >
-                    {marginAmount >= 0 ? `+${formatMoney(marginAmount, currency)}` : formatMoney(marginAmount, currency)} ({marginPercent}%)
-                  </span>
+                    🇦🇷 Todos $ ARS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllCurrencies("BRL")}
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                      costCurrency === "BRL" && wholesaleCurrency === "BRL" && retailCurrency === "BRL"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-background hover:bg-muted text-muted-foreground border-border"
+                    }`}
+                  >
+                    🇧🇷 Todos R$ BRL
+                  </button>
                 </div>
-              )}
+                {costBase > 0 && retailBase > 0 && (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-muted-foreground">Margen:</span>
+                    <span
+                      className={`font-bold px-2 py-0.5 rounded-md ${
+                        marginAmount >= 0
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                          : "bg-red-500/10 text-red-600"
+                      }`}
+                    >
+                      {marginAmount >= 0 ? `+${formatMoney(marginAmount, currency)}` : formatMoney(marginAmount, currency)} ({marginPercent}%)
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="grid gap-3.5 sm:grid-cols-5">
-              <div>
-                <label className="grid gap-1.5 text-xs font-semibold text-foreground/90">
-                  <span>Costo de compra ({currLabel}) *</span>
+            <div className="grid gap-3.5 sm:grid-cols-3">
+              {/* Costo de compra */}
+              <div className="rounded-xl border border-border/70 bg-card/60 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold text-foreground/90">Costo de compra *</span>
+                  <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCostCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        costCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCostCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        costCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground font-mono">
+                    {costCurrency === "BRL" ? "R$" : "$"}
+                  </span>
                   <Input
                     name="cost"
                     type="number"
@@ -404,18 +498,44 @@ export function EditProductModal({
                     value={cost || ""}
                     onChange={(e) => setCost(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl bg-card border-border/70 focus-visible:ring-primary/20"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold bg-card border-border/70 focus-visible:ring-primary/20"
                   />
-                </label>
+                </div>
+                {cost > 0 && (
+                  <p className="mt-1 text-[10px] font-mono font-semibold text-muted-foreground text-right">
+                    ≈ {formatMoney(toOther(cost, costCurrency), costCurrency === "ARS" ? "BRL" : "ARS")}
+                  </p>
+                )}
               </div>
 
-              <div>
-                <label className="grid gap-1.5 text-xs font-semibold text-foreground/90">
-                  <span className="flex items-center justify-between text-orange-600 dark:text-orange-400">
-                    <span>Precio Mayorista ({currLabel})*</span>
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-orange-400 text-orange-600">
-                      Venta
-                    </Badge>
+              {/* Precio Mayorista */}
+              <div className="rounded-xl border border-orange-400/40 bg-orange-500/5 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">Precio Mayorista *</span>
+                  <div className="inline-flex rounded-lg border bg-background/80 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setWholesaleCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        wholesaleCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWholesaleCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        wholesaleCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-orange-600/80 dark:text-orange-400/80 font-mono">
+                    {wholesaleCurrency === "BRL" ? "R$" : "$"}
                   </span>
                   <Input
                     name="wholesalePrice"
@@ -426,18 +546,44 @@ export function EditProductModal({
                     value={wholesalePrice || ""}
                     onChange={(e) => setWholesalePrice(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl font-bold bg-card border-orange-400/60 text-orange-600 dark:text-orange-400 focus-visible:ring-orange-400/20"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold bg-card border-orange-400/60 text-orange-600 dark:text-orange-400 focus-visible:ring-orange-400/20"
                   />
-                </label>
+                </div>
+                {wholesalePrice > 0 && (
+                  <p className="mt-1 text-[10px] font-mono font-semibold text-muted-foreground text-right">
+                    ≈ {formatMoney(toOther(wholesalePrice, wholesaleCurrency), wholesaleCurrency === "ARS" ? "BRL" : "ARS")}
+                  </p>
+                )}
               </div>
 
-              <div>
-                <label className="grid gap-1.5 text-xs font-semibold text-foreground/90">
-                  <span className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
-                    <span>Precio Minorista ({currLabel}) *</span>
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-emerald-400 text-emerald-600">
-                      Público
-                    </Badge>
+              {/* Precio Minorista */}
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Precio Minorista *</span>
+                  <div className="inline-flex rounded-lg border bg-background/80 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setRetailCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        retailCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRetailCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        retailCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600/80 dark:text-emerald-400/80 font-mono">
+                    {retailCurrency === "BRL" ? "R$" : "$"}
                   </span>
                   <Input
                     name="retailPrice"
@@ -448,10 +594,18 @@ export function EditProductModal({
                     value={retailPrice || ""}
                     onChange={(e) => setRetailPrice(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl font-bold bg-card border-emerald-500/50 text-emerald-600 dark:text-emerald-400 focus-visible:ring-emerald-400/20"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold bg-card border-emerald-500/50 text-emerald-600 dark:text-emerald-400 focus-visible:ring-emerald-400/20"
                   />
-                </label>
+                </div>
+                {retailPrice > 0 && (
+                  <p className="mt-1 text-[10px] font-mono font-semibold text-muted-foreground text-right">
+                    ≈ {formatMoney(toOther(retailPrice, retailCurrency), retailCurrency === "ARS" ? "BRL" : "ARS")}
+                  </p>
+                )}
               </div>
+            </div>
+
+            <div className="grid gap-3.5 sm:grid-cols-2">
 
               <div>
                 <label className="grid gap-1.5 text-xs font-semibold text-foreground/90">

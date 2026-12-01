@@ -27,7 +27,7 @@ import {
 import { cleanBarcodeScan, isValidEan13, generateValidEan13 } from "@/lib/barcode";
 import { BarcodeInputScanner } from "@/components/barcode-input-scanner";
 import { ProductImageUpload } from "@/components/product-image-upload";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, convertAmount } from "@/lib/currency";
 
 interface VariantItem {
   size: string;
@@ -98,10 +98,31 @@ export function NewProductModal({
   const [submitMode, setSubmitMode] = useState<"close" | "continue">("close");
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  const currency = (settings?.currency === "BRL" ? "BRL" : "ARS");
+  const currency: "ARS" | "BRL" = settings?.currency === "BRL" ? "BRL" : "ARS";
   const isArs = currency === "ARS";
   const currLabel = isArs ? "$ AR" : "R$ BRL";
   const rateArs = Number(settings?.exchange_rate_ars || settings?.exchange_rate_brl) || 250;
+
+  const [costCurrency, setCostCurrency] = useState<"ARS" | "BRL">(currency);
+  const [wholesaleCurrency, setWholesaleCurrency] = useState<"ARS" | "BRL">(currency);
+  const [retailCurrency, setRetailCurrency] = useState<"ARS" | "BRL">(currency);
+
+  const toBase = (amount: number, from: "ARS" | "BRL") =>
+    convertAmount({ amount, from, to: currency, rates: { exchange_rate_ars: rateArs } });
+
+  const toOther = (amount: number, from: "ARS" | "BRL") => {
+    const other: "ARS" | "BRL" = from === "ARS" ? "BRL" : "ARS";
+    return convertAmount({ amount, from, to: other, rates: { exchange_rate_ars: rateArs } });
+  };
+
+  const fromBaseTo = (amountBase: number, to: "ARS" | "BRL") =>
+    convertAmount({ amount: amountBase, from: currency, to, rates: { exchange_rate_ars: rateArs } });
+
+  const setAllCurrencies = (c: "ARS" | "BRL") => {
+    setCostCurrency(c);
+    setWholesaleCurrency(c);
+    setRetailCurrency(c);
+  };
 
   const initialCalzadoSizes = useMemo(() => {
     return defaultSizes
@@ -135,6 +156,9 @@ export function NewProductModal({
       setCost(0);
       setWholesalePrice(0);
       setRetailPrice(0);
+      setCostCurrency(currency);
+      setWholesaleCurrency(currency);
+      setRetailCurrency(currency);
       const initialVat = settings?.default_vat_rate !== undefined ? Number(settings.default_vat_rate) : 0;
       setVatRate(initialVat);
       setIsCustomVat(![0, 10.5, 21, 27].includes(initialVat));
@@ -144,32 +168,38 @@ export function NewProductModal({
       setGender("No aplica");
       setSubmitMode("close");
     }
-  }, [open, settings?.default_vat_rate]);
+  }, [open, settings?.default_vat_rate, currency]);
 
-  // Cálculos de margen porcentual en tiempo real
+  const costBase = toBase(cost, costCurrency);
+  const wholesaleBase = toBase(wholesalePrice, wholesaleCurrency);
+  const retailBase = toBase(retailPrice, retailCurrency);
+
+  // Cálculos de margen porcentual en tiempo real (comparados en moneda base)
   const wholesaleMargin = useMemo(() => {
-    if (!cost || !wholesalePrice || cost <= 0) return null;
-    const diff = wholesalePrice - cost;
-    const pct = Math.round((diff / cost) * 100);
+    if (!costBase || !wholesaleBase || costBase <= 0) return null;
+    const diff = wholesaleBase - costBase;
+    const pct = Math.round((diff / costBase) * 100);
     return { diff, pct };
-  }, [cost, wholesalePrice]);
+  }, [costBase, wholesaleBase]);
 
   const retailMargin = useMemo(() => {
-    if (!cost || !retailPrice || cost <= 0) return null;
-    const diff = retailPrice - cost;
-    const pct = Math.round((diff / cost) * 100);
+    if (!costBase || !retailBase || costBase <= 0) return null;
+    const diff = retailBase - costBase;
+    const pct = Math.round((diff / costBase) * 100);
     return { diff, pct };
-  }, [cost, retailPrice]);
+  }, [costBase, retailBase]);
 
   const applyWholesaleMargin = (pct: number) => {
-    if (!cost || cost <= 0) return;
-    const calculated = Math.round(cost * (1 + pct / 100) * 100) / 100;
+    if (!costBase || costBase <= 0) return;
+    const targetBase = costBase * (1 + pct / 100);
+    const calculated = fromBaseTo(targetBase, wholesaleCurrency);
     setWholesalePrice(calculated);
   };
 
   const applyRetailMargin = (pct: number) => {
-    if (!cost || cost <= 0) return;
-    const calculated = Math.round(cost * (1 + pct / 100) * 100) / 100;
+    if (!costBase || costBase <= 0) return;
+    const targetBase = costBase * (1 + pct / 100);
+    const calculated = fromBaseTo(targetBase, retailCurrency);
     setRetailPrice(calculated);
   };
 
@@ -251,7 +281,7 @@ export function NewProductModal({
     ? Math.max(0, Number(simpleStock) || 0)
     : variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
 
-  const totalCost = totalStock * (Number(cost) || 0);
+  const totalCost = totalStock * (Number(costBase) || 0);
 
   const applyCurve = (sizes: string[]) => {
     setVariants(sizes.map((size) => ({ size, stock: bulkQty })));
@@ -328,9 +358,15 @@ export function NewProductModal({
       color: color.trim(),
       gender,
       barcode: barcode.trim(),
-      cost: Number(cost) || 0,
-      wholesalePrice: Number(wholesalePrice) || 0,
-      retailPrice: Number(retailPrice) || 0,
+      cost: Number(costBase) || 0,
+      wholesalePrice: Number(wholesaleBase) || 0,
+      retailPrice: Number(retailBase) || 0,
+      costCurrency,
+      costOriginal: Number(cost) || 0,
+      wholesaleCurrency,
+      wholesaleOriginal: Number(wholesalePrice) || 0,
+      retailCurrency,
+      retailOriginal: Number(retailPrice) || 0,
       vatRate: isNaN(Number(vatRate)) ? 0 : Number(vatRate),
       minStock: Number(minStock) || 3,
       images: imagesList,
@@ -586,18 +622,69 @@ export function NewProductModal({
 
           {/* SECCIÓN 2: PRECIOS Y COSTOS CON CALCULADORA DE MARGEN */}
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3 flex items-center justify-between">
-              <span>2. Precios comerciales y costo</span>
-              {cost > 0 && (
-                <span className="text-[11px] font-medium text-primary">
-                  Calculadora de margen activa sobre costo de {formatMoney(cost, currency)}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                <span>2. Precios comerciales y costo</span>
+                <span className="text-[10px] font-mono font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
+                  1 R$ = ${rateArs.toLocaleString("es-AR")} ARS
                 </span>
-              )}
-            </h3>
-            <div className="grid gap-3.5 sm:grid-cols-5">
-              <div>
-                <label className="grid gap-1 text-xs font-semibold">
-                  <span>Costo compra ({currLabel}) *</span>
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-muted-foreground">Moneda rápida:</span>
+                <button
+                  type="button"
+                  onClick={() => setAllCurrencies("ARS")}
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                    costCurrency === "ARS" && wholesaleCurrency === "ARS" && retailCurrency === "ARS"
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-background hover:bg-muted text-muted-foreground border-border"
+                  }`}
+                >
+                  🇦🇷 Todos $ ARS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllCurrencies("BRL")}
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                    costCurrency === "BRL" && wholesaleCurrency === "BRL" && retailCurrency === "BRL"
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-background hover:bg-muted text-muted-foreground border-border"
+                  }`}
+                >
+                  🇧🇷 Todos R$ BRL
+                </button>
+              </div>
+            </div>
+            <div className="grid gap-3.5 sm:grid-cols-3 mb-3.5">
+              {/* Costo de compra */}
+              <div className="rounded-xl border border-border/70 bg-card/50 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold">Costo compra *</span>
+                  <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCostCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        costCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCostCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        costCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground font-mono">
+                    {costCurrency === "BRL" ? "R$" : "$"}
+                  </span>
                   <Input
                     name="cost"
                     type="number"
@@ -607,19 +694,47 @@ export function NewProductModal({
                     value={cost || ""}
                     onChange={(e) => setCost(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold"
                   />
-                  <span className="text-[10px] text-muted-foreground">Costo reposición</span>
-                </label>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                  <span>Costo reposición</span>
+                  {cost > 0 && (
+                    <span className="font-mono font-semibold text-foreground/80">
+                      ≈ {formatMoney(toOther(cost, costCurrency), costCurrency === "ARS" ? "BRL" : "ARS")}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div>
-                <label className="grid gap-1 text-xs font-semibold">
-                  <span className="flex items-center justify-between text-orange-600 dark:text-orange-400">
-                    <span>Precio Mayorista ({currLabel})*</span>
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-orange-400 text-orange-600">
-                      Venta
-                    </Badge>
+              {/* Precio Mayorista */}
+              <div className="rounded-xl border border-orange-400/40 bg-orange-500/5 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">Precio Mayorista *</span>
+                  <div className="inline-flex rounded-lg border bg-background/80 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setWholesaleCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        wholesaleCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWholesaleCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        wholesaleCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-orange-600/80 dark:text-orange-400/80 font-mono">
+                    {wholesaleCurrency === "BRL" ? "R$" : "$"}
                   </span>
                   <Input
                     name="wholesalePrice"
@@ -630,10 +745,15 @@ export function NewProductModal({
                     value={wholesalePrice || ""}
                     onChange={(e) => setWholesalePrice(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl font-bold border-orange-400/60 text-orange-600 dark:text-orange-400"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold border-orange-400/60 text-orange-600 dark:text-orange-400 bg-background"
                   />
-                </label>
-                {cost > 0 && (
+                </div>
+                {wholesalePrice > 0 && (
+                  <p className="mt-1 text-[10px] font-mono font-semibold text-muted-foreground text-right">
+                    ≈ {formatMoney(toOther(wholesalePrice, wholesaleCurrency), wholesaleCurrency === "ARS" ? "BRL" : "ARS")}
+                  </p>
+                )}
+                {costBase > 0 && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1">
                     <span className="text-[10px] text-muted-foreground mr-0.5">Margen:</span>
                     {[25, 35, 50, 70].map((pct) => (
@@ -656,13 +776,34 @@ export function NewProductModal({
                 )}
               </div>
 
-              <div>
-                <label className="grid gap-1 text-xs font-semibold">
-                  <span className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
-                    <span>Precio Minorista ({currLabel}) *</span>
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-emerald-400 text-emerald-600">
-                      Público
-                    </Badge>
+              {/* Precio Minorista */}
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-3">
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Precio Minorista *</span>
+                  <div className="inline-flex rounded-lg border bg-background/80 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setRetailCurrency("ARS")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        retailCurrency === "ARS" ? "bg-primary text-primary-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      $ ARS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRetailCurrency("BRL")}
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all cursor-pointer ${
+                        retailCurrency === "BRL" ? "bg-emerald-600 text-white shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      R$ BRL
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600/80 dark:text-emerald-400/80 font-mono">
+                    {retailCurrency === "BRL" ? "R$" : "$"}
                   </span>
                   <Input
                     name="retailPrice"
@@ -673,10 +814,15 @@ export function NewProductModal({
                     value={retailPrice || ""}
                     onChange={(e) => setRetailPrice(Number(e.target.value) || 0)}
                     placeholder="0.00"
-                    className="h-10 rounded-xl font-bold border-emerald-500/50 text-emerald-600 dark:text-emerald-400"
+                    className="h-10 rounded-xl pl-9 font-mono font-bold border-emerald-500/50 text-emerald-600 dark:text-emerald-400 bg-background"
                   />
-                </label>
-                {cost > 0 && (
+                </div>
+                {retailPrice > 0 && (
+                  <p className="mt-1 text-[10px] font-mono font-semibold text-muted-foreground text-right">
+                    ≈ {formatMoney(toOther(retailPrice, retailCurrency), retailCurrency === "ARS" ? "BRL" : "ARS")}
+                  </p>
+                )}
+                {costBase > 0 && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1">
                     <span className="text-[10px] text-muted-foreground mr-0.5">Margen:</span>
                     {[50, 75, 100, 150].map((pct) => (
@@ -698,6 +844,9 @@ export function NewProductModal({
                   </p>
                 )}
               </div>
+            </div>
+
+            <div className="grid gap-3.5 sm:grid-cols-2">
 
               <div>
                 <label className="grid gap-1 text-xs font-semibold">
