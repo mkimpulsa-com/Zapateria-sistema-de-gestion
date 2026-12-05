@@ -53,6 +53,7 @@ import { ProductDetailModal } from "@/components/product-detail-modal";
 import { OpenCashShiftModal, CloseCashShiftModal, CashShiftDetailModal } from "@/components/cash-shift-modals";
 import { CashShiftReports } from "@/components/cash-shift-reports";
 import { PettyCashView } from "@/components/petty-cash-view";
+import { ExpensesView } from "@/components/expenses-view";
 import { printShiftCloseThermalTicket } from "@/lib/thermal-printer";
 import { cleanBarcodeScan, isBarcodeMatch } from "@/lib/barcode";
 import { downloadOrderControlPdf } from "@/lib/order-pdf";
@@ -63,7 +64,7 @@ type Product = { id: number; sku: string; barcode: string; name: string; brand: 
 type Party = { id: number; name: string; type?: string; phone: string; email?: string; balance: number; credit_limit?: number; contact?: string; document?: string; city?: string; address?: string; notes?: string; created_at?: string; bank_info?: string; category?: string };
 type Sale = { id: number; receipt_no: string; customer_id?: string; customer_name?: string; channel: string; total: number; paid_amount?: number; debt_amount?: number; pending_amount?: number; payment_method: string; status: string; created_at: string; bank_account_id?: string; bank_account_name?: string; subtotal?: number; discount?: number; discount_percent?: number; additional_charge?: number; additional_charge_description?: string; cashier_id?: string; cashier_name?: string; currency?: string };
 type Movement = { id: number | string; type: "ingreso" | "egreso"; category: string; amount: number; description: string; reference: string; created_at: string };
-type StoreData = { settings: any; products: Product[]; customers: Party[]; suppliers: Party[]; sales: Sale[]; movements: Movement[]; stockMoves: any[]; customerMoves: any[]; supplierMoves: any[]; bankAccounts: any[]; bankMoves: any[]; categories: any[]; staff?: any[]; cashShifts?: any[]; activeShift?: any; pettyCashMovements?: any[]; stats: { revenueToday: number; salesToday: number; stockValue: number; cashBalance: number; bankBalance: number; bankBalanceArs?: number; bankBalanceBrl?: number; bankBalanceUsd?: number; pettyCashBalanceArs?: number; pettyCashBalanceBrl?: number; lowStock: number; productCount: number } };
+type StoreData = { settings: any; products: Product[]; customers: Party[]; suppliers: Party[]; sales: Sale[]; movements: Movement[]; stockMoves: any[]; customerMoves: any[]; supplierMoves: any[]; bankAccounts: any[]; bankMoves: any[]; categories: any[]; staff?: any[]; cashShifts?: any[]; activeShift?: any; pettyCashMovements?: any[]; expenses?: any[]; stats: { revenueToday: number; salesToday: number; stockValue: number; cashBalance: number; bankBalance: number; bankBalanceArs?: number; bankBalanceBrl?: number; bankBalanceUsd?: number; pettyCashBalanceArs?: number; pettyCashBalanceBrl?: number; lowStock: number; productCount: number } };
 type CartItem = { productId: number; variantId: number; name: string; size: string; quantity: number; unitPrice: number; max: number };
 
 const nav = [
@@ -71,7 +72,7 @@ const nav = [
   ["pedidos", "Pedidos Web", ClipboardList],
   ["productos", "Productos", ShoppingBag], ["inventario", "Inventario", Boxes],
   ["clientes", "Clientes", Users], ["proveedores", "Proveedores", Truck],
-  ["caja", "Caja e ingresos", WalletCards], ["tienda", "Tienda Online", Store],
+  ["caja", "Caja e ingresos", WalletCards], ["gastos", "Gastos", Receipt], ["tienda", "Tienda Online", Store],
   ["catalogos", "Catálogos", FileText],
   ["reportes", "Reportes", BarChart3], ["configuracion", "Configuración", Settings],
 ] as const;
@@ -81,6 +82,7 @@ const cashierNav = [
   ["pedidos", "Pedidos Web", ClipboardList],
   ["inventario", "Stock por talle", Boxes],
   ["caja", "Caja de turno", WalletCards],
+  ["gastos", "Gastos", Receipt],
   ["clientes", "Clientes", Users],
   ["catalogos", "Catálogos", FileText],
 ] as const;
@@ -1178,6 +1180,7 @@ export default function StoreApp({
       {section === "clientes" && <CustomersView customers={data!.customers} sales={data!.sales} customerMoves={data!.customerMoves || []} isCashier={isCashier} onNewCustomer={() => setModal("customer")} onEditCustomer={(c: any) => setEditingCustomer(c)} onAdjustDebt={(c: any) => setAdjustingCustomer(c)} onViewDetail={(c: any) => setViewingCustomer(c)} onDeleteCustomer={(c: any) => setDeletingCustomer(c)} />}
       {!isCashier && section === "proveedores" && <SuppliersView suppliers={data!.suppliers} supplierMoves={data!.supplierMoves || []} onNewSupplier={() => setModal("supplier")} onEditSupplier={(s: any) => setEditingSupplier(s)} onAdjustDebt={(s: any) => setAdjustingSupplier(s)} onViewDetail={(s: any) => setViewingSupplier(s)} onDeleteSupplier={(s: any) => setDeletingSupplier(s)} />}
       {section === "caja" && <Cash data={data!} isCashier={isCashier} setModal={setModal} onEdit={(m: any) => setEditingCashMovement(m)} onDelete={(m: any) => setDeletingCashMovement(m)} onViewReceipt={(m: any) => setViewingCashMovement(m)} onOpenShift={() => setOpenShiftModal(true)} onCloseShift={() => setCloseShiftModal(true)} onViewShift={(s: any) => setViewingShift(s)} onDeleteShift={(s: any) => setDeletingShift(s)} action={action} user={user} staffProfile={staffProfile} cashTab={cashTab} setCashTab={setCashTab} />}
+      {section === "gastos" && <ExpensesView data={data!} action={action} isCashier={isCashier} user={user} staffProfile={staffProfile} />}
       {!isCashier && section === "tienda" && <WholesaleStoreAdmin data={data!} uid={uid} setSection={setSection} setToast={setToast} />}
       {section === "catalogos" && <CatalogConfigured data={data!} products={filtered} />}
       {!isCashier && section === "reportes" && <Reports data={data!} onSelectSale={(s: any) => setInvoiceSale(s)} onDeleteSale={(s: any) => setDeletingSale(s)} onViewShift={(s: any) => setViewingShift(s)} onDeleteShift={(s: any) => setDeletingShift(s)} />}

@@ -292,7 +292,7 @@ function accumulateShiftSaleTotals(shiftSales: any[], defaultRateArs = 250) {
 export async function loadStore(uid?: string) {
   const userId = getStoreUid(uid);
   await ensureSeed(userId);
-  const [settingsSnap, productsSnap, customersSnap, suppliersSnap, salesSnap, movementsSnap, stockSnap, customerMovesSnap, supplierMovesSnap, bankAccountsSnap, bankMovesSnap, categoriesSnap, staffSnap, cashShiftsSnap, pettyCashSnap] = await Promise.all([
+  const [settingsSnap, productsSnap, customersSnap, suppliersSnap, salesSnap, movementsSnap, stockSnap, customerMovesSnap, supplierMovesSnap, bankAccountsSnap, bankMovesSnap, categoriesSnap, staffSnap, cashShiftsSnap, pettyCashSnap, expensesSnap] = await Promise.all([
     getDoc(userSettingsDoc(userId)),
     getDocs(userCol("products", userId)),
     getDocs(userCol("customers", userId)),
@@ -308,6 +308,7 @@ export async function loadStore(uid?: string) {
     getDocs(userCol("staff", userId)),
     getDocs(query(userCol("cashShifts", userId), orderBy("opened_at", "desc"), limit(50))),
     getDocs(query(userCol("pettyCashMovements", userId), orderBy("created_at", "desc"), limit(300))),
+    getDocs(query(userCol("expenses", userId), orderBy("created_at", "desc"), limit(500))),
   ]);
   const rawSettings = settingsSnap.data() || {};
   const settings = { ...defaultSettings, ...rawSettings };
@@ -496,10 +497,14 @@ export async function loadStore(uid?: string) {
   }
   categories.sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
 
+  const expenses = withId(expensesSnap).sort((a: any, b: any) =>
+    String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || ""))
+  );
+
   const today = new Date().toISOString().slice(0,10);
   const todaySales = sales.filter((sale:any)=>String(sale.created_at).slice(0,10)===today);
 
-  return {settings,products,customers,suppliers,sales,movements,stockMoves,customerMoves,supplierMoves,bankAccounts,bankMoves,categories,staff,cashShifts,activeShift,pettyCashMovements,stats:{
+  return {settings,products,customers,suppliers,sales,movements,stockMoves,customerMoves,supplierMoves,bankAccounts,bankMoves,categories,staff,cashShifts,activeShift,pettyCashMovements,expenses,stats:{
     revenueToday:todaySales.reduce((sum:number,sale:any)=>sum+Number(sale.total !== undefined ? sale.total : (sale.total_ars || sale.total_brl || 0)),0),
     salesToday:todaySales.length,
     stockValue:products.reduce((sum:number,product:any)=>sum+Number(product.cost||0)*Number(product.total_stock||0),0),
@@ -529,7 +534,7 @@ async function deleteCollection(name: string, uid?: string) {
 
 async function resetOperationalData(uid?: string) {
   const userId = getStoreUid(uid);
-  for (const name of ["stockMovements","cashMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","sales","products","customers","suppliers","cashShifts","pettyCashMovements"]) {
+  for (const name of ["stockMovements","cashMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","sales","products","customers","suppliers","cashShifts","pettyCashMovements","expenses"]) {
     await deleteCollection(name, userId);
   }
   await updateDoc(userSettingsDoc(userId), { next_receipt_number: 1, updated_at: now() });
@@ -538,7 +543,7 @@ async function resetOperationalData(uid?: string) {
 export async function createStoreBackup(uid?: string) {
   const userId = getStoreUid(uid);
   await ensureSeed(userId);
-  const names = ["products","customers","suppliers","sales","cashMovements","stockMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","categories","cashShifts","pettyCashMovements"];
+  const names = ["products","customers","suppliers","sales","cashMovements","stockMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","categories","cashShifts","pettyCashMovements","expenses"];
   const data: any = { settings: (await getDoc(userSettingsDoc(userId))).data() };
   for (const name of names) {
     data[name] = withId(await getDocs(userCol(name, userId)));
@@ -551,7 +556,7 @@ async function restoreBackup(backup: any, uid?: string) {
   const userId = getStoreUid(uid);
   if (backup?.format === "zapateria-backup") backup = convertLegacyBackup(backup);
   if (backup?.format !== "zapateria-firebase-backup" || !backup?.data?.settings) throw new Error("La copia no corresponde a una versión compatible del sistema.");
-  const names = ["products","customers","suppliers","sales","cashMovements","stockMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","categories","cashShifts","pettyCashMovements"];
+  const names = ["products","customers","suppliers","sales","cashMovements","stockMovements","customerMovements","supplierMovements","bankAccounts","bankMovements","categories","cashShifts","pettyCashMovements","expenses"];
   const total = names.reduce((sum, name) => sum + (Array.isArray(backup.data[name]) ? backup.data[name].length : 0), 0);
   if (total > 5000) throw new Error("La copia supera el límite seguro de 5.000 registros.");
   await resetOperationalData(userId);
@@ -1481,6 +1486,148 @@ export async function runStoreAction(body: any, uid?: string) {
     const movementId = String(body.id || body.movementId || "");
     if (!movementId) throw new Error("Movimiento de caja chica no encontrado.");
     await deleteDoc(userDoc("pettyCashMovements", movementId, userId));
+  } else if (action === "create_expense") {
+    const title = text(body.title || body.description);
+    if (!title) throw new Error("Ingresá un concepto o descripción para el gasto.");
+    const amt = number(body.amount);
+    if (!(amt > 0)) throw new Error("Ingresá un monto válido mayor a cero.");
+    const cur: "ARS" | "BRL" = body.currency === "BRL" ? "BRL" : "ARS";
+    const settingsSnap = await getDoc(userSettingsDoc(userId));
+    const currentSettings = settingsSnap.data() || {};
+    const rateArs = Math.max(0.0001, Number(currentSettings.exchange_rate_ars || currentSettings.exchange_rate_brl || 250));
+    const amountArs = cur === "BRL" ? Math.round(amt * rateArs) : amt;
+    const status = body.status === "pendiente" ? "pendiente" : "pagado";
+    const category = text(body.category, "Gastos Generales");
+    const paymentMethod = text(body.paymentMethod || body.payment_method, "Efectivo");
+    const deductFrom = String(body.deductFrom || body.deduct_from || "none");
+    const expenseDate = body.date ? String(body.date).slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const receiptRef = text(body.receiptRef || body.reference);
+    const notes = text(body.notes);
+    const createdAt = now();
+    const bankAccountId = text(body.bankAccountId || body.bank_account_id);
+    let bankAccountName = text(body.bankAccountName || body.bank_account_name);
+
+    const expenseRef = await addDoc(userCol("expenses", userId), {
+      title,
+      category,
+      amount: amt,
+      currency: cur,
+      amount_ars: amountArs,
+      exchange_rate_ars: rateArs,
+      date: expenseDate,
+      status,
+      payment_method: paymentMethod,
+      deduct_from: status === "pagado" ? deductFrom : "none",
+      bank_account_id: bankAccountId || null,
+      bank_account_name: bankAccountName || null,
+      receipt_ref: receiptRef,
+      notes,
+      created_by: text(body.cashierId || body.userId),
+      created_by_name: text(body.cashierName || "Administrador"),
+      created_at: createdAt,
+      paid_at: status === "pagado" ? createdAt : null,
+    });
+
+    // Si está pagado y se eligió descontar de un origen, reflejar el egreso
+    if (status === "pagado" && deductFrom === "cash") {
+      const openShiftsSnap = await getDocs(userCol("cashShifts", userId));
+      const openShift = withId(openShiftsSnap).find((s: any) => s.status === "open") || null;
+      await addDoc(userCol("cashMovements", userId), {
+        type: "egreso",
+        category: `Gasto · ${category}`,
+        amount: amountArs,
+        amount_currency: amt,
+        currency: cur,
+        payment_method: "Efectivo",
+        is_cash: true,
+        shift_id: openShift ? openShift.id : null,
+        shift_number: openShift ? openShift.shift_number : null,
+        expense_id: expenseRef.id,
+        description: `${title}${notes ? ` (${notes})` : ""}`,
+        reference: receiptRef || `GTO-${expenseRef.id.slice(-5).toUpperCase()}`,
+        created_at: createdAt,
+      });
+    } else if (status === "pagado" && deductFrom === "petty_cash") {
+      await addDoc(userCol("pettyCashMovements", userId), {
+        type: "egreso",
+        currency: cur,
+        amount: amt,
+        category,
+        description: `${title}${notes ? ` (${notes})` : ""}`,
+        reference: receiptRef || `GTO-${expenseRef.id.slice(-5).toUpperCase()}`,
+        expense_id: expenseRef.id,
+        created_at: createdAt,
+        created_by: text(body.cashierId || body.userId),
+        created_by_name: text(body.cashierName || "Administrador"),
+      });
+    } else if (status === "pagado" && deductFrom === "bank" && bankAccountId) {
+      const accRef = userDoc("bankAccounts", bankAccountId, userId);
+      const accSnap = await getDoc(accRef);
+      if (accSnap.exists()) {
+        const accData = accSnap.data() as any;
+        bankAccountName = accData.name || bankAccountName;
+        const prevBal = number(accData.balance, 0);
+        const accCur = accData.currency || "ARS";
+        const deductAmt = accCur === cur ? amt : (accCur === "ARS" ? Math.round(amt * rateArs) : Math.round((amt / rateArs) * 100) / 100);
+        const nextBal = prevBal - deductAmt;
+        await updateDoc(accRef, { balance: nextBal, updated_at: createdAt });
+        await addDoc(userCol("bankMovements", userId), {
+          account_id: bankAccountId,
+          account_name: bankAccountName,
+          type: "egreso",
+          category: `Gasto · ${category}`,
+          amount: deductAmt,
+          currency: accCur,
+          balance_before: prevBal,
+          balance_after: nextBal,
+          reference: receiptRef || `GTO-${expenseRef.id.slice(-5).toUpperCase()}`,
+          expense_id: expenseRef.id,
+          description: `${title}${notes ? ` (${notes})` : ""}`,
+          created_at: createdAt,
+        });
+        await updateDoc(expenseRef, { bank_account_name: bankAccountName });
+      }
+    }
+  } else if (action === "update_expense" || action === "edit_expense") {
+    const expenseId = String(body.id || body.expenseId || "");
+    if (!expenseId) throw new Error("Gasto no encontrado.");
+    const title = text(body.title || body.description);
+    if (!title) throw new Error("Ingresá un concepto o descripción para el gasto.");
+    const amt = number(body.amount);
+    if (!(amt > 0)) throw new Error("Ingresá un monto válido mayor a cero.");
+    const cur: "ARS" | "BRL" = body.currency === "BRL" ? "BRL" : "ARS";
+    const settingsSnap = await getDoc(userSettingsDoc(userId));
+    const currentSettings = settingsSnap.data() || {};
+    const rateArs = Math.max(0.0001, Number(currentSettings.exchange_rate_ars || currentSettings.exchange_rate_brl || 250));
+    const amountArs = cur === "BRL" ? Math.round(amt * rateArs) : amt;
+    const status = body.status === "pendiente" ? "pendiente" : "pagado";
+    await updateDoc(userDoc("expenses", expenseId, userId), {
+      title,
+      category: text(body.category, "Gastos Generales"),
+      amount: amt,
+      currency: cur,
+      amount_ars: amountArs,
+      date: body.date ? String(body.date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      status,
+      payment_method: text(body.paymentMethod || body.payment_method, "Efectivo"),
+      receipt_ref: text(body.receiptRef || body.reference),
+      notes: text(body.notes),
+      ...(status === "pagado" ? { paid_at: now() } : { paid_at: null }),
+      updated_at: now(),
+    });
+  } else if (action === "toggle_expense_status") {
+    const expenseId = String(body.id || body.expenseId || "");
+    if (!expenseId) throw new Error("Gasto no encontrado.");
+    const nextStatus = body.status === "pendiente" ? "pendiente" : "pagado";
+    await updateDoc(userDoc("expenses", expenseId, userId), {
+      status: nextStatus,
+      paid_at: nextStatus === "pagado" ? now() : null,
+      updated_at: now(),
+    });
+  } else if (action === "delete_expense") {
+    const expenseId = String(body.id || body.expenseId || "");
+    if (!expenseId) throw new Error("Gasto no encontrado.");
+    await deleteDoc(userDoc("expenses", expenseId, userId));
   } else if (action === "transfer_petty_cash") {
     const amt = number(body.amount);
     if (!(amt > 0)) throw new Error("Ingresá un importe válido.");
