@@ -21,6 +21,7 @@ import {
 import { toast } from "sonner";
 import { BarcodeView } from "@/components/barcode-view";
 import { printSaleThermalTicket } from "@/lib/thermal-printer";
+import { captureElementToPngDataUrl, downloadDataUrlAsPdf, downloadDataUrlAsPng } from "@/lib/export-document";
 
 interface SaleInvoiceModalProps {
   open: boolean;
@@ -446,35 +447,92 @@ export function SaleInvoiceModal({
     }
   };
 
-  const getInvoiceDataUrl = async (element: HTMLElement): Promise<string> => {
-    // Asegurar que todas las imágenes del documento estén totalmente cargadas
-    const images = Array.from(element.querySelectorAll("img"));
-    await Promise.all(
-      images.map(
-        (img) =>
-          new Promise<void>((resolve) => {
-            if (img.complete && img.naturalHeight !== 0) return resolve();
-            img.onload = () => resolve();
-            img.onerror = () => resolve();
-            setTimeout(() => resolve(), 2500);
-          })
-      )
-    );
+  const generateFallbackSalePdf = async (safeReceipt: string) => {
+    const { jsPDF } = await import("jspdf");
+    const pdf = new jsPDF("p", "mm", "a4");
+    let y = 16;
 
-    const html2canvasPro = (await import("html2canvas-pro")).default;
-    const canvas = await html2canvasPro(element, {
-      scale: 2,
-      useCORS: true,
-      allowTaint: true,
-      backgroundColor: "#ffffff",
-      logging: false,
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(16);
+    pdf.text(businessName.toUpperCase(), 14, y);
+    pdf.setFontSize(11);
+    pdf.text(`${invoiceTitle} · ${receiptNo}`, 196, y, { align: "right" });
+    y += 6;
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    if (branchName || address) {
+      pdf.text([branchName, address].filter(Boolean).join(" · "), 14, y);
+      y += 5;
+    }
+    if (phone) {
+      pdf.text(`Tel / WhatsApp: ${phone}`, 14, y);
+      y += 5;
+    }
+
+    pdf.setDrawColor(180);
+    pdf.line(14, y, 196, y);
+    y += 6;
+
+    pdf.setFont("helvetica", "bold");
+    pdf.text(`Cliente: ${sale.customer_name || "Consumidor Final"}`, 14, y);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(`Fecha: ${dateFmt(sale.created_at)} ${timeFmt(sale.created_at)}`, 196, y, { align: "right" });
+    y += 5;
+    pdf.text(`Forma de pago: ${paymentMethod}`, 14, y);
+    y += 8;
+
+    // Cabecera de tabla
+    pdf.setFillColor(15, 23, 42);
+    pdf.rect(14, y - 4, 182, 7, "F");
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8.5);
+    pdf.text("CANT", 18, y + 0.5);
+    pdf.text("DESCRIPCIÓN / PRODUCTO", 34, y + 0.5);
+    pdf.text("P. UNIT.", 158, y + 0.5, { align: "right" });
+    pdf.text("SUBTOTAL", 193, y + 0.5, { align: "right" });
+    pdf.setTextColor(15, 23, 42);
+    y += 7;
+
+    pdf.setFont("helvetica", "normal");
+    items.forEach((item) => {
+      const { qty, unitPrice, itemTotal } = resolveItem(item);
+      if (y > 272) {
+        pdf.addPage();
+        y = 18;
+      }
+      const desc = `${item.name}${item.size && !["Único", "Unico", "General"].includes(item.size) ? ` (${item.size})` : ""}`;
+      pdf.text(String(qty), 18, y);
+      pdf.text(desc.slice(0, 62), 34, y);
+      pdf.text(formatCurr(unitPrice), 158, y, { align: "right" });
+      pdf.text(formatCurr(itemTotal), 193, y, { align: "right" });
+      y += 6;
     });
-    return canvas.toDataURL("image/png");
+
+    y += 3;
+    pdf.line(14, y, 196, y);
+    y += 7;
+
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(12);
+    pdf.text(`TOTAL: ${formatCurr(total)}`, 196, y, { align: "right" });
+    y += 6;
+    pdf.setFontSize(9);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(`Monto abonado: ${formatCurr(paidCur)}`, 196, y, { align: "right" });
+    if (debtCur > 0) {
+      y += 5;
+      pdf.text(`Saldo pendiente: ${formatCurr(debtCur)}`, 196, y, { align: "right" });
+    }
+
+    pdf.save(`Factura_${safeReceipt}.pdf`);
   };
 
   // Dedicated PDF Download function
   const handleDownloadPdf = async () => {
     const printContent = printRef.current;
+    const safeReceipt = (receiptNo || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
     if (!printContent) {
       toast.error("No se encontró el contenido de la factura para exportar.");
       return;
@@ -482,46 +540,18 @@ export function SaleInvoiceModal({
 
     setDownloading("pdf");
     try {
-      const dataUrl = await getInvoiceDataUrl(printContent);
-      const { jsPDF } = await import("jspdf");
-
-      const img = new Image();
-      img.src = dataUrl;
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-      });
-
-      const pdf = new jsPDF("p", "mm", "a4");
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 8;
-      const contentWidth = pageWidth - margin * 2;
-      const contentHeight = (img.height * contentWidth) / img.width;
-
-      if (contentHeight <= pageHeight - margin * 2) {
-        pdf.addImage(dataUrl, "PNG", margin, margin, contentWidth, contentHeight, undefined, "FAST");
-      } else {
-        let heightLeft = contentHeight;
-        let position = margin;
-
-        pdf.addImage(dataUrl, "PNG", margin, position, contentWidth, contentHeight, undefined, "FAST");
-        heightLeft -= (pageHeight - margin * 2);
-
-        while (heightLeft > 0) {
-          position = heightLeft - contentHeight + margin;
-          pdf.addPage();
-          pdf.addImage(dataUrl, "PNG", margin, position, contentWidth, contentHeight, undefined, "FAST");
-          heightLeft -= (pageHeight - margin * 2);
-        }
-      }
-
-      const safeReceipt = (receiptNo || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
-      pdf.save(`Factura_${safeReceipt}.pdf`);
+      const dataUrl = await captureElementToPngDataUrl(printContent, 794);
+      await downloadDataUrlAsPdf(dataUrl, `Factura_${safeReceipt}.pdf`);
       toast.success("Factura descargada en PDF con éxito.");
     } catch (err) {
-      console.error("Error al generar PDF:", err);
-      toast.error("No se pudo generar el archivo PDF directamente. Podés utilizar la opción Imprimir / PDF.");
+      console.error("Error al capturar PDF visual, usando generador vectorial:", err);
+      try {
+        await generateFallbackSalePdf(safeReceipt);
+        toast.success("Factura descargada en PDF con éxito.");
+      } catch (fallbackErr) {
+        console.error("Error en fallback PDF:", fallbackErr);
+        toast.error("No se pudo generar el archivo PDF. Podés utilizar Imprimir A4.");
+      }
     } finally {
       setDownloading(null);
     }
@@ -537,14 +567,9 @@ export function SaleInvoiceModal({
 
     setDownloading("image");
     try {
-      const dataUrl = await getInvoiceDataUrl(printContent);
-      const link = document.createElement("a");
+      const dataUrl = await captureElementToPngDataUrl(printContent, 794);
       const safeReceipt = (receiptNo || "Factura").replace(/[^a-zA-Z0-9_-]/g, "_");
-      link.download = `Factura_${safeReceipt}.png`;
-      link.href = dataUrl;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      await downloadDataUrlAsPng(dataUrl, `Factura_${safeReceipt}.png`);
       toast.success("Factura descargada en imagen PNG con éxito.");
     } catch (err) {
       console.error("Error al generar imagen:", err);

@@ -1,10 +1,12 @@
 "use client";
 
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Printer, MessageCircle, X, FileText, ArrowDownLeft, ArrowUpRight, Building2 } from "lucide-react";
+import { Printer, MessageCircle, X, FileText, ArrowDownLeft, ArrowUpRight, Building2, Download, Image as ImageIcon, Loader2 } from "lucide-react";
 import { printCashThermalTicket } from "@/lib/thermal-printer";
+import { captureElementToPngDataUrl, downloadDataUrlAsPdf, downloadDataUrlAsPng } from "@/lib/export-document";
+import { toast } from "sonner";
 
 interface CashReceiptModalProps {
   open: boolean;
@@ -55,6 +57,7 @@ export function CashReceiptModal({
   settings = {},
 }: CashReceiptModalProps) {
   const printRef = useRef<HTMLDivElement>(null);
+  const [downloading, setDownloading] = useState<"pdf" | "image" | null>(null);
 
   useEffect(() => {
     const handleAfterPrint = () => {
@@ -200,6 +203,40 @@ export function CashReceiptModal({
     window.open(`https://wa.me/?text=${message}`, "_blank");
   };
 
+  const handleDownloadPdf = async () => {
+    const printContent = printRef.current;
+    if (!printContent) return;
+    setDownloading("pdf");
+    try {
+      const dataUrl = await captureElementToPngDataUrl(printContent, 760);
+      const safeNo = receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_");
+      await downloadDataUrlAsPdf(dataUrl, `Recibo_${safeNo}.pdf`);
+      toast.success("Recibo descargado en PDF con éxito.");
+    } catch (err) {
+      console.error("Error al generar PDF de recibo:", err);
+      toast.error("No se pudo generar el PDF. Podés usar Imprimir A4.");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const handleDownloadImage = async () => {
+    const printContent = printRef.current;
+    if (!printContent) return;
+    setDownloading("image");
+    try {
+      const dataUrl = await captureElementToPngDataUrl(printContent, 760);
+      const safeNo = receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_");
+      await downloadDataUrlAsPng(dataUrl, `Recibo_${safeNo}.png`);
+      toast.success("Recibo descargado en imagen PNG con éxito.");
+    } catch (err) {
+      console.error("Error al generar imagen de recibo:", err);
+      toast.error("No se pudo descargar la imagen del recibo.");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -254,6 +291,36 @@ export function CashReceiptModal({
             >
               <MessageCircle className="size-3.5" />
               <span className="hidden sm:inline">WhatsApp</span>
+            </Button>
+
+            <Button
+              size="sm"
+              disabled={Boolean(downloading)}
+              onClick={handleDownloadImage}
+              className="h-8 gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/80 text-sky-200 hover:bg-sky-900 hover:text-white text-xs font-semibold shadow-sm"
+              title="Descargar imagen PNG del recibo"
+            >
+              {downloading === "image" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <ImageIcon className="size-3.5" />
+              )}
+              <span className="hidden sm:inline">Imagen</span>
+            </Button>
+
+            <Button
+              size="sm"
+              disabled={Boolean(downloading)}
+              onClick={handleDownloadPdf}
+              className="h-8 gap-1.5 rounded-lg border border-slate-700 bg-slate-800 text-white hover:bg-slate-700 hover:text-white text-xs font-semibold shadow-sm"
+              title="Descargar recibo en archivo PDF"
+            >
+              {downloading === "pdf" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              <span className="hidden sm:inline">PDF</span>
             </Button>
 
             <Button

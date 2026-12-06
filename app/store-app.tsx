@@ -1179,7 +1179,17 @@ export default function StoreApp({
       {section === "inventario" && <Inventory data={data!} filtered={filtered} isCashier={isCashier} onView={(p: Product) => setViewingProduct(p)} onAddToCart={(p: Product, v: Variant) => { addVariant(p, v); setSection("ventas"); setToast(`${p.name} (Talle ${v.size}) agregado a la venta`); }} adjust={(v: Variant, p: Product) => { setAdjustTarget({ v, p }); setModal("stock"); }} />}
       {section === "clientes" && <CustomersView customers={data!.customers} sales={data!.sales} customerMoves={data!.customerMoves || []} isCashier={isCashier} onNewCustomer={() => setModal("customer")} onEditCustomer={(c: any) => setEditingCustomer(c)} onAdjustDebt={(c: any) => setAdjustingCustomer(c)} onViewDetail={(c: any) => setViewingCustomer(c)} onDeleteCustomer={(c: any) => setDeletingCustomer(c)} />}
       {!isCashier && section === "proveedores" && <SuppliersView suppliers={data!.suppliers} supplierMoves={data!.supplierMoves || []} onNewSupplier={() => setModal("supplier")} onEditSupplier={(s: any) => setEditingSupplier(s)} onAdjustDebt={(s: any) => setAdjustingSupplier(s)} onViewDetail={(s: any) => setViewingSupplier(s)} onDeleteSupplier={(s: any) => setDeletingSupplier(s)} />}
-      {section === "caja" && <Cash data={data!} isCashier={isCashier} setModal={setModal} onEdit={(m: any) => setEditingCashMovement(m)} onDelete={(m: any) => setDeletingCashMovement(m)} onViewReceipt={(m: any) => setViewingCashMovement(m)} onOpenShift={() => setOpenShiftModal(true)} onCloseShift={() => setCloseShiftModal(true)} onViewShift={(s: any) => setViewingShift(s)} onDeleteShift={(s: any) => setDeletingShift(s)} action={action} user={user} staffProfile={staffProfile} cashTab={cashTab} setCashTab={setCashTab} />}
+      {section === "caja" && <Cash data={data!} isCashier={isCashier} setModal={setModal} onEdit={(m: any) => setEditingCashMovement(m)} onDelete={(m: any) => setDeletingCashMovement(m)} onViewReceipt={(m: any) => {
+        const matchedSale = (data?.sales || []).find((s: any) =>
+          (m.sale_id && String(s.id) === String(m.sale_id)) ||
+          (m.reference && s.receipt_no && String(s.receipt_no).trim().toLowerCase() === String(m.reference).trim().toLowerCase())
+        );
+        if (matchedSale) {
+          setInvoiceSale(matchedSale);
+        } else {
+          setViewingCashMovement(m);
+        }
+      }} onOpenShift={() => setOpenShiftModal(true)} onCloseShift={() => setCloseShiftModal(true)} onViewShift={(s: any) => setViewingShift(s)} onDeleteShift={(s: any) => setDeletingShift(s)} action={action} user={user} staffProfile={staffProfile} cashTab={cashTab} setCashTab={setCashTab} />}
       {section === "gastos" && <ExpensesView data={data!} action={action} isCashier={isCashier} user={user} staffProfile={staffProfile} />}
       {!isCashier && section === "tienda" && <WholesaleStoreAdmin data={data!} uid={uid} setSection={setSection} setToast={setToast} />}
       {section === "catalogos" && <CatalogConfigured data={data!} products={filtered} />}
