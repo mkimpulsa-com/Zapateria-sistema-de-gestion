@@ -26,6 +26,8 @@ interface AdjustCustomerDebtModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   busy: boolean;
+  bankAccounts?: any[];
+  settings?: any;
   onSubmit: (payload: any) => Promise<boolean>;
 }
 
@@ -41,16 +43,25 @@ export function AdjustCustomerDebtModal({
   open,
   onOpenChange,
   busy,
+  bankAccounts = [],
+  settings = {},
   onSubmit,
 }: AdjustCustomerDebtModalProps) {
   const [type, setType] = useState<"pago" | "cargo" | "ajuste_manual">("pago");
   const [amount, setAmount] = useState<string>("");
+  const [currency, setCurrency] = useState<"ARS" | "BRL">("ARS");
   const [paymentMethod, setPaymentMethod] = useState("Efectivo");
+  const [bankAccountId, setBankAccountId] = useState("");
   const [registerCash, setRegisterCash] = useState(true);
   const [note, setNote] = useState("");
 
+  const rateArs = Math.max(0.0001, Number(settings?.exchange_rate_ars || settings?.exchange_rate_brl || 250));
   const currentBalance = Number(customer?.balance || 0);
-  const numericAmount = Math.abs(Number(amount) || 0);
+  const numericRawAmount = Math.abs(Number(amount) || 0);
+  const numericAmount = currency === "BRL" && type !== "ajuste_manual"
+    ? Math.round(numericRawAmount * rateArs)
+    : numericRawAmount;
+  const isCashMethod = paymentMethod.toLowerCase().includes("efectivo");
 
   let resultingBalance = currentBalance;
   if (type === "pago") {
@@ -66,27 +77,32 @@ export function AdjustCustomerDebtModal({
       // Default to "pago" if customer has debt, or "cargo" if customer balance is 0
       setType(currentBalance > 0 ? "pago" : "cargo");
       setAmount("");
+      setCurrency("ARS");
       setNote("");
       setRegisterCash(true);
       setPaymentMethod("Efectivo");
+      const firstArs = (bankAccounts || []).find((a: any) => (a.currency || "ARS") === "ARS") || bankAccounts[0];
+      setBankAccountId(firstArs ? String(firstArs.id) : "");
     }
-  }, [open, customer, currentBalance]);
+  }, [open, customer, currentBalance, bankAccounts]);
 
   if (!customer) return null;
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (type !== "ajuste_manual" && numericAmount <= 0) return;
+    if (type !== "ajuste_manual" && numericRawAmount <= 0) return;
 
     const payload = {
       action: "adjust_customer_debt",
       customerId: customer.id,
       type,
-      amount: numericAmount,
+      amount: numericRawAmount,
+      currency: type === "ajuste_manual" ? "ARS" : currency,
       newBalance: type === "ajuste_manual" ? Number(amount) || 0 : undefined,
       paymentMethod,
+      bankAccountId: type === "pago" && registerCash && !isCashMethod ? bankAccountId : undefined,
       registerCashMovement: type === "pago" ? registerCash : false,
-      note: note.trim() || (type === "pago" ? "Pago a cuenta de saldo" : type === "cargo" ? "Cargo en cuenta corriente" : "Ajuste manual de saldo"),
+      note: note.trim() || (type === "pago" ? (resultingBalance <= 0 ? "Cancelación total de deuda" : "Pago parcial de deuda") : type === "cargo" ? "Cargo en cuenta corriente" : "Ajuste manual de saldo"),
     };
 
     const ok = await onSubmit(payload);
@@ -196,31 +212,63 @@ export function AdjustCustomerDebtModal({
           </div>
 
           {/* Campo de Importe */}
-          <label className="grid gap-1.5 text-sm font-semibold">
-            <span>
-              {type === "pago"
-                ? "Monto a cobrar / entregar *"
-                : type === "cargo"
-                ? "Monto a cargar a la cuenta *"
-                : "Nuevo saldo exacto en cuenta *"}
-            </span>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold">
+                {type === "pago"
+                  ? "Monto a cobrar / entregar *"
+                  : type === "cargo"
+                  ? "Monto a cargar a la cuenta *"
+                  : "Nuevo saldo exacto en cuenta *"}
+              </span>
+              {type === "pago" && (
+                <div className="inline-flex rounded-lg border bg-muted/60 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrency("ARS");
+                      if (paymentMethod === "PIX") setPaymentMethod("Transferencia");
+                    }}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded-md cursor-pointer ${
+                      currency === "ARS" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    $ ARS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrency("BRL")}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded-md cursor-pointer ${
+                      currency === "BRL" ? "bg-emerald-600 text-white" : "text-muted-foreground"
+                    }`}
+                  >
+                    R$ BRL
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">
-                $
+                {type === "pago" && currency === "BRL" ? "R$" : "$"}
               </span>
               <Input
                 type="number"
-                min={type === "ajuste_manual" ? undefined : "1"}
-                step="1"
+                min={type === "ajuste_manual" ? undefined : "0.01"}
+                step="any"
                 required
                 autoFocus
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0"
-                className="pl-8 text-lg font-bold rounded-xl h-11"
+                className="pl-10 text-lg font-bold rounded-xl h-11"
               />
             </div>
-          </label>
+            {type === "pago" && currency === "BRL" && numericRawAmount > 0 && (
+              <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                Equivalente a descontar de deuda: <strong>{money(numericAmount)}</strong> (1 R$ = ${rateArs.toLocaleString("es-AR")} ARS)
+              </p>
+            )}
+          </div>
 
           {/* Opciones para Pago / Cobro */}
           {type === "pago" && (
@@ -234,20 +282,41 @@ export function AdjustCustomerDebtModal({
                 >
                   <option value="Efectivo">Efectivo</option>
                   <option value="Transferencia">Transferencia bancaria</option>
+                  {currency === "BRL" && <option value="PIX">⚡ PIX (Reales R$)</option>}
                   <option value="Mercado Pago">Mercado Pago</option>
                   <option value="Tarjeta">Tarjeta Débito / Crédito</option>
                   <option value="Cheque">Cheque</option>
                 </select>
               </label>
 
+              {registerCash && !isCashMethod && bankAccounts.length > 0 && (
+                <label className="grid gap-1.5 text-xs font-semibold">
+                  <span>Cuenta bancaria destino (acredita saldo)</span>
+                  <select
+                    value={bankAccountId}
+                    onChange={(e) => setBankAccountId(e.target.value)}
+                    className="h-9 rounded-xl border bg-background px-3 text-xs font-medium"
+                  >
+                    <option value="">Sin asignar a cuenta bancaria</option>
+                    {bankAccounts.map((acc: any) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ({acc.currency || "ARS"})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <div className="flex items-center justify-between pt-1">
                 <div className="space-y-0.5">
                   <p className="text-xs font-bold flex items-center gap-1.5">
                     <WalletCards className="size-3.5 text-primary" />
-                    Registrar ingreso en Caja diaria
+                    Impactar en el Cierre de Caja del turno
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    Suma este cobro automáticamente a la caja de la sucursal.
+                    {isCashMethod
+                      ? "Suma positivamente (+) al efectivo esperado del cajón en el cierre."
+                      : `Suma positivamente (+) al cierre en medios digitales (${paymentMethod}) sin inflar el efectivo físico.`}
                   </p>
                 </div>
                 <Switch

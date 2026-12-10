@@ -224,6 +224,111 @@ export async function deleteCashierAccount({
   await batch.commit();
 }
 
+function isCashMovementPhysical(m: any): boolean {
+  if (m.is_cash === false) return false;
+  if (m.is_cash === true) return true;
+  const pm = String(m.payment_method || m.description || "").toLowerCase();
+  if (
+    pm.includes("transferencia") ||
+    pm.includes("mercado pago") ||
+    pm.includes("tarjeta") ||
+    pm.includes("pix") ||
+    pm.includes("cheque") ||
+    pm.includes("qr")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isDebtPaymentMovement(m: any): boolean {
+  if (m.is_debt_payment === true) return true;
+  const cat = String(m.category || "").toLowerCase();
+  return cat === "cobro de deuda" || cat === "cobro cliente" || cat.includes("cta. cte");
+}
+
+function accumulateShiftCashMovements(shiftMoves: any[], defaultRateArs = 250) {
+  let cashIncomes = 0;
+  let cashIncomesArs = 0;
+  let cashIncomesBrl = 0;
+  let cashExpenses = 0;
+  let cashExpensesArs = 0;
+  let cashExpensesBrl = 0;
+  let otherIncomes = 0;
+  let debtPaymentsCash = 0;
+  let debtPaymentsCashArs = 0;
+  let debtPaymentsCashBrl = 0;
+  let debtPaymentsOther = 0;
+  const debtPaymentsList: any[] = [];
+
+  for (const m of shiftMoves) {
+    const isCash = isCashMovementPhysical(m);
+    const isDebt = isDebtPaymentMovement(m);
+    const cur = String(m.currency || "ARS").toUpperCase();
+    const rawAmt = Number(m.amount || 0);
+    const rawCurAmt = Number(m.amount_currency !== undefined ? m.amount_currency : (cur === "BRL" && m.amount_brl !== undefined ? m.amount_brl : rawAmt));
+    const amtArs = cur === "BRL" && m.amount_currency !== undefined
+      ? rawAmt
+      : (cur === "BRL" && rawAmt === rawCurAmt ? Math.round(rawCurAmt * defaultRateArs) : rawAmt);
+
+    if (m.type === "ingreso") {
+      if (isCash) {
+        cashIncomes += amtArs;
+        if (cur === "BRL") cashIncomesBrl += rawCurAmt;
+        else cashIncomesArs += amtArs;
+      } else {
+        otherIncomes += amtArs;
+      }
+
+      if (isDebt) {
+        if (isCash) {
+          debtPaymentsCash += amtArs;
+          if (cur === "BRL") debtPaymentsCashBrl += rawCurAmt;
+          else debtPaymentsCashArs += amtArs;
+        } else {
+          debtPaymentsOther += amtArs;
+        }
+        debtPaymentsList.push({
+          id: m.id || "",
+          customer_name: m.customer_name || "",
+          description: m.description || "Cobro de deuda",
+          debt_payment_kind: m.debt_payment_kind || "Cobro de deuda",
+          payment_method: m.payment_method || (isCash ? "Efectivo" : "Transferencia"),
+          currency: cur === "BRL" ? "BRL" : "ARS",
+          amount: amtArs,
+          amount_currency: rawCurAmt,
+          is_cash: isCash,
+          bank_account_name: m.bank_account_name || "",
+          created_at: m.created_at || "",
+        });
+      }
+    } else if (m.type === "egreso") {
+      if (isCash) {
+        cashExpenses += amtArs;
+        if (cur === "BRL") cashExpensesBrl += rawCurAmt;
+        else cashExpensesArs += amtArs;
+      }
+    }
+  }
+
+  return {
+    cashIncomes,
+    cashIncomesArs,
+    cashIncomesBrl: Math.round(cashIncomesBrl * 100) / 100,
+    cashExpenses,
+    cashExpensesArs,
+    cashExpensesBrl: Math.round(cashExpensesBrl * 100) / 100,
+    otherIncomes,
+    debtPaymentsCash,
+    debtPaymentsCashArs,
+    debtPaymentsCashBrl: Math.round(debtPaymentsCashBrl * 100) / 100,
+    debtPaymentsOther,
+    debtPaymentsTotal: debtPaymentsCash + debtPaymentsOther,
+    debtPaymentsCount: debtPaymentsList.length,
+    debtPaymentsList,
+  };
+}
+
 function accumulateShiftSaleTotals(shiftSales: any[], defaultRateArs = 250) {
   let cashSales = 0;
   let otherSales = 0;
@@ -425,24 +530,42 @@ export async function loadStore(uid?: string) {
       cashSalesUsd,
     } = accumulateShiftSaleTotals(shiftSales, Number(activeShift.exchange_rate_ars || settings.exchange_rate_ars || 250));
 
-    // Movimientos manuales de caja durante el turno (excluyendo ventas, apertura y retiros de cierre)
-    const shiftCashMoves = movements.filter((m: any) => 
-      String(m.created_at) >= shiftOpenedAt && 
-      m.category !== "Venta" && 
-      m.category !== "Apertura de Caja" && 
+    // Movimientos manuales y cobros de deuda durante el turno (excluyendo ventas, apertura y retiros de cierre)
+    const shiftCashMoves = movements.filter((m: any) =>
+      ((m.shift_id && String(m.shift_id) === String(activeShift.id)) || String(m.created_at) >= shiftOpenedAt) &&
+      m.category !== "Venta" &&
+      m.category !== "Venta Online" &&
+      m.category !== "Apertura de Caja" &&
       !String(m.reference || "").startsWith("APERTURA") &&
       !String(m.reference || "").startsWith("CIERRE")
     );
-    const cashIncomes = shiftCashMoves.filter((m: any) => m.type === "ingreso").reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0);
-    const cashExpenses = shiftCashMoves.filter((m: any) => m.type === "egreso").reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0);
+    const shiftRateArs = Number(activeShift.exchange_rate_ars || settings.exchange_rate_ars || 250);
+    const moveTotals = accumulateShiftCashMovements(shiftCashMoves, shiftRateArs);
+    const {
+      cashIncomes,
+      cashIncomesArs,
+      cashIncomesBrl,
+      cashExpenses,
+      cashExpensesArs,
+      cashExpensesBrl,
+      otherIncomes,
+      debtPaymentsCash,
+      debtPaymentsCashArs,
+      debtPaymentsCashBrl,
+      debtPaymentsOther,
+      debtPaymentsTotal,
+      debtPaymentsCount,
+      debtPaymentsList,
+    } = moveTotals;
+
     const initialCash = Number(activeShift.initial_cash || 0);
     const initialCashArs = Number(activeShift.initial_cash_ars !== undefined ? activeShift.initial_cash_ars : initialCash);
     const initialCashBrl = Number(activeShift.initial_cash_brl || 0);
     const initialCashUsd = Number(activeShift.initial_cash_usd || 0);
 
     const expectedCash = initialCash + cashSales + cashIncomes - cashExpenses;
-    const expectedCashArs = initialCashArs + cashSalesArs;
-    const expectedCashBrl = initialCashBrl + cashSalesBrl;
+    const expectedCashArs = initialCashArs + cashSalesArs + cashIncomesArs - cashExpensesArs;
+    const expectedCashBrl = Math.round((initialCashBrl + cashSalesBrl + cashIncomesBrl - cashExpensesBrl) * 100) / 100;
     const expectedCashUsd = initialCashUsd + cashSalesUsd;
 
     // Movimientos de Caja Chica durante el turno actual
@@ -457,7 +580,19 @@ export async function loadStore(uid?: string) {
     activeShift.total_sales = cashSales + otherSales;
     activeShift.sales_count = shiftSales.length;
     activeShift.cash_incomes = cashIncomes;
+    activeShift.cash_incomes_ars = cashIncomesArs;
+    activeShift.cash_incomes_brl = cashIncomesBrl;
+    activeShift.other_incomes = otherIncomes;
     activeShift.cash_expenses = cashExpenses;
+    activeShift.cash_expenses_ars = cashExpensesArs;
+    activeShift.cash_expenses_brl = cashExpensesBrl;
+    activeShift.debt_payments_cash = debtPaymentsCash;
+    activeShift.debt_payments_cash_ars = debtPaymentsCashArs;
+    activeShift.debt_payments_cash_brl = debtPaymentsCashBrl;
+    activeShift.debt_payments_other = debtPaymentsOther;
+    activeShift.debt_payments_total = debtPaymentsTotal;
+    activeShift.debt_payments_count = debtPaymentsCount;
+    activeShift.debt_payments_list = debtPaymentsList;
     activeShift.expected_cash = expectedCash;
 
     activeShift.cash_sales_ars = cashSalesArs;
@@ -1205,53 +1340,118 @@ export async function runStoreAction(body: any, uid?: string) {
     const customer = existingSnap.data() as any;
 
     const adjustType = String(body.type || "pago");
-    const amount = Math.abs(number(body.amount));
+    const rawAmount = Math.abs(number(body.amount));
+    const cur: "ARS" | "BRL" = body.currency === "BRL" ? "BRL" : "ARS";
+    const settingsSnap = await getDoc(userSettingsDoc(userId));
+    const currentSettings = settingsSnap.data() || {};
+    const rateArs = Math.max(0.0001, Number(currentSettings.exchange_rate_ars || currentSettings.exchange_rate_brl || 250));
+    const amountArs = cur === "BRL" ? Math.round(rawAmount * rateArs) : rawAmount;
     const currentBalance = number(customer.balance, 0);
     let newBalance = currentBalance;
-    let effectiveAmount = amount;
+    let effectiveAmount = amountArs;
 
     if (adjustType === "pago") {
-      if (amount <= 0) throw new Error("El importe del cobro debe ser mayor a 0.");
-      newBalance = currentBalance - amount;
-      effectiveAmount = amount;
+      if (rawAmount <= 0) throw new Error("El importe del cobro debe ser mayor a 0.");
+      newBalance = currentBalance - amountArs;
+      effectiveAmount = amountArs;
     } else if (adjustType === "cargo") {
-      if (amount <= 0) throw new Error("El importe del cargo debe ser mayor a 0.");
-      newBalance = currentBalance + amount;
-      effectiveAmount = amount;
+      if (rawAmount <= 0) throw new Error("El importe del cargo debe ser mayor a 0.");
+      newBalance = currentBalance + amountArs;
+      effectiveAmount = amountArs;
     } else if (adjustType === "ajuste_manual") {
       newBalance = number(body.newBalance !== undefined ? body.newBalance : body.amount);
       effectiveAmount = Math.abs(newBalance - currentBalance);
     }
 
-    const note = text(body.note, adjustType === "pago" ? "Pago a cuenta de saldo" : (adjustType === "cargo" ? "Cargo en cuenta corriente" : "Ajuste manual de saldo"));
+    const paymentKind = adjustType === "pago"
+      ? (newBalance <= 0 ? "Cancelación total de deuda" : "Pago parcial de deuda")
+      : (adjustType === "cargo" ? "Cargo en cuenta corriente" : "Ajuste manual de saldo");
+    const note = text(body.note, paymentKind);
     const paymentMethod = text(body.paymentMethod, "Efectivo");
+    const isCashPayment = paymentMethod.toLowerCase().includes("efectivo");
+    const bankAccountId = text(body.bankAccountId || body.bank_account_id);
+    let bankAccountName = text(body.bankAccountName || body.bank_account_name);
     const time = now();
+
+    // Detectar turno de caja abierto para vincular el cobro de deuda al cierre
+    const shiftsSnap = await getDocs(userCol("cashShifts", userId));
+    const activeOpenShift = withId(shiftsSnap).find((s: any) => s.status === "open") || null;
 
     await updateDoc(customerRef, {
       balance: newBalance,
       updated_at: time,
     });
 
+    const registerCash = bool(body.registerCashMovement, true);
+
+    // Si es un pago por medio digital/bancario y se seleccionó cuenta bancaria, acreditar saldo
+    if (adjustType === "pago" && registerCash && !isCashPayment && bankAccountId && rawAmount > 0) {
+      const accRef = userDoc("bankAccounts", bankAccountId, userId);
+      const accSnap = await getDoc(accRef);
+      if (accSnap.exists()) {
+        const accData = accSnap.data() as any;
+        bankAccountName = accData.name || bankAccountName;
+        const prevBal = number(accData.balance, 0);
+        const accCur = accData.currency || "ARS";
+        const depositAmt = accCur === cur
+          ? rawAmount
+          : (accCur === "ARS" ? amountArs : Math.round((amountArs / rateArs) * 100) / 100);
+        const nextBal = prevBal + depositAmt;
+        await updateDoc(accRef, { balance: nextBal, updated_at: time });
+        await addDoc(userCol("bankMovements", userId), {
+          account_id: bankAccountId,
+          account_name: bankAccountName,
+          type: "ingreso",
+          category: "Cobro de deuda",
+          amount: depositAmt,
+          currency: accCur,
+          balance_before: prevBal,
+          balance_after: nextBal,
+          reference: text(body.reference, `Cobro deuda · ${customer.name}`),
+          description: `${paymentKind} · ${customer.name} (${paymentMethod})`,
+          created_at: time,
+        });
+      }
+    }
+
     await addDoc(userCol("customerMovements", userId), {
       customer_id: customerId,
       customer_name: customer.name,
       type: adjustType,
       amount: effectiveAmount,
+      amount_currency: rawAmount,
+      currency: cur,
       balance_before: currentBalance,
       balance_after: newBalance,
       payment_method: paymentMethod,
+      is_cash: isCashPayment,
+      bank_account_id: bankAccountId || null,
+      bank_account_name: bankAccountName || null,
+      shift_id: activeOpenShift ? activeOpenShift.id : null,
+      shift_number: activeOpenShift ? activeOpenShift.shift_number : null,
       note,
       created_at: time,
     });
 
-    const registerCash = bool(body.registerCashMovement, true);
     if (adjustType === "pago" && registerCash && effectiveAmount > 0) {
       await addDoc(userCol("cashMovements", userId), {
         type: "ingreso",
-        category: "Cobro cliente",
+        category: "Cobro de deuda",
         amount: effectiveAmount,
-        description: `Cobro cta. cte. - ${customer.name} (${paymentMethod})`,
-        reference: text(body.reference, `Recibo cta. cte. ${customer.name}`),
+        amount_currency: rawAmount,
+        currency: cur,
+        payment_method: paymentMethod,
+        is_cash: isCashPayment,
+        is_debt_payment: true,
+        debt_payment_kind: paymentKind,
+        customer_id: customerId,
+        customer_name: customer.name,
+        bank_account_id: bankAccountId || null,
+        bank_account_name: bankAccountName || null,
+        shift_id: activeOpenShift ? activeOpenShift.id : null,
+        shift_number: activeOpenShift ? activeOpenShift.shift_number : null,
+        description: `${paymentKind} · ${customer.name} (${paymentMethod})${note && note !== paymentKind ? ` — ${note}` : ""}`,
+        reference: text(body.reference, `Cobro deuda · ${customer.name}`),
         created_at: time,
       });
     }
@@ -1971,18 +2171,36 @@ export async function runStoreAction(body: any, uid?: string) {
       cashSalesUsd,
     } = accumulateShiftSaleTotals(shiftSales, Number(shiftData.exchange_rate_ars || 250));
 
-    // Consultar movimientos de caja manuales durante el turno (excluyendo ventas, apertura y retiros de cierre)
+    // Consultar movimientos de caja manuales y cobros de deuda durante el turno (excluyendo ventas, apertura y retiros de cierre)
     const movesSnap = await getDocs(query(userCol("cashMovements", userId), orderBy("created_at", "desc"), limit(200)));
-    const shiftMoves = withId(movesSnap).filter((m: any) => 
-      String(m.created_at) >= shiftOpenedAt && 
-      m.category !== "Venta" && 
-      m.category !== "Apertura de Caja" && 
+    const shiftMoves = withId(movesSnap).filter((m: any) =>
+      ((m.shift_id && String(m.shift_id) === String(shiftId)) || String(m.created_at) >= shiftOpenedAt) &&
+      m.category !== "Venta" &&
+      m.category !== "Venta Online" &&
+      m.category !== "Apertura de Caja" &&
       !String(m.reference || "").startsWith("APERTURA") &&
       !String(m.reference || "").startsWith("CIERRE")
     );
 
-    const cashIncomes = shiftMoves.filter((m: any) => m.type === "ingreso").reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0);
-    const cashExpenses = shiftMoves.filter((m: any) => m.type === "egreso").reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0);
+    const rateArs = Math.max(0.0001, Number(shiftData.exchange_rate_ars || 250));
+    const rateUsd = Math.max(0.0001, Number(shiftData.exchange_rate_usd || 5.70));
+
+    const {
+      cashIncomes,
+      cashIncomesArs,
+      cashIncomesBrl,
+      cashExpenses,
+      cashExpensesArs,
+      cashExpensesBrl,
+      otherIncomes,
+      debtPaymentsCash,
+      debtPaymentsCashArs,
+      debtPaymentsCashBrl,
+      debtPaymentsOther,
+      debtPaymentsTotal,
+      debtPaymentsCount,
+      debtPaymentsList,
+    } = accumulateShiftCashMovements(shiftMoves, rateArs);
 
     // Consultar movimientos y saldo de Caja Chica durante el turno
     const pettySnap = await getDocs(query(userCol("pettyCashMovements", userId), orderBy("created_at", "desc"), limit(300)));
@@ -2005,12 +2223,9 @@ export async function runStoreAction(body: any, uid?: string) {
     const initialCashBrl = Number(shiftData.initial_cash_brl || 0);
     const initialCashUsd = Number(shiftData.initial_cash_usd || 0);
 
-    const rateArs = Math.max(0.0001, Number(shiftData.exchange_rate_ars || 250));
-    const rateUsd = Math.max(0.0001, Number(shiftData.exchange_rate_usd || 5.70));
-
     const expectedCash = initialCash + cashSales + cashIncomes - cashExpenses;
-    const expectedCashArs = initialCashArs + cashSalesArs;
-    const expectedCashBrl = initialCashBrl + cashSalesBrl;
+    const expectedCashArs = initialCashArs + cashSalesArs + cashIncomesArs - cashExpensesArs;
+    const expectedCashBrl = Math.round((initialCashBrl + cashSalesBrl + cashIncomesBrl - cashExpensesBrl) * 100) / 100;
     const expectedCashUsd = initialCashUsd + cashSalesUsd;
 
     const actualCashArs = body.actualCashArs !== undefined ? Number(body.actualCashArs) : undefined;
@@ -2050,7 +2265,19 @@ export async function runStoreAction(body: any, uid?: string) {
       total_sales: cashSales + otherSales,
       sales_count: shiftSales.length,
       cash_incomes: cashIncomes,
+      cash_incomes_ars: cashIncomesArs,
+      cash_incomes_brl: cashIncomesBrl,
+      other_incomes: otherIncomes,
       cash_expenses: cashExpenses,
+      cash_expenses_ars: cashExpensesArs,
+      cash_expenses_brl: cashExpensesBrl,
+      debt_payments_cash: debtPaymentsCash,
+      debt_payments_cash_ars: debtPaymentsCashArs,
+      debt_payments_cash_brl: debtPaymentsCashBrl,
+      debt_payments_other: debtPaymentsOther,
+      debt_payments_total: debtPaymentsTotal,
+      debt_payments_count: debtPaymentsCount,
+      debt_payments_list: debtPaymentsList,
       expected_cash: expectedCash,
       actual_cash: actualCash,
       difference,

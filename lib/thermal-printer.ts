@@ -539,6 +539,10 @@ export function printShiftCloseThermalTicket({ shift, settings = {}, paperWidth 
   const totalSales = Number(shift.total_sales || (cashSales + otherSales));
   const salesCount = Number(shift.sales_count || 0);
   const cashIncomes = Number(shift.cash_incomes || 0);
+  const debtPaymentsCash = Number(shift.debt_payments_cash || 0);
+  const debtPaymentsOther = Number(shift.debt_payments_other || 0);
+  const debtPaymentsList: any[] = Array.isArray(shift.debt_payments_list) ? shift.debt_payments_list : [];
+  const otherCashIncomes = Math.max(0, cashIncomes - debtPaymentsCash);
   const cashExpenses = Number(shift.cash_expenses || 0);
   const expectedCash = Number(shift.expected_cash || 0);
   const actualCash = Number(shift.actual_cash !== undefined ? shift.actual_cash : expectedCash);
@@ -693,10 +697,32 @@ export function printShiftCloseThermalTicket({ shift, settings = {}, paperWidth 
     ${shift.cash_sales_ars > 0 ? `<div class="row" style="padding-left: 8px; font-size: 0.9em; color: #444;"><span>· Ventas ARS:</span><span>${thermalMoney(shift.cash_sales_ars, "ARS")}</span></div>` : ""}
     ${shift.cash_sales_brl > 0 ? `<div class="row" style="padding-left: 8px; font-size: 0.9em; color: #444;"><span>· Ventas BRL:</span><span>${thermalMoney(shift.cash_sales_brl, "BRL")}</span></div>` : ""}
   ` : ""}
-  ${cashIncomes > 0 ? `
+  ${debtPaymentsCash > 0 ? `
     <div class="row">
-      <span>(+) Ingresos / Aportes Caja:</span>
-      <span>+${thermalMoney(cashIncomes, "ARS")}</span>
+      <span>(+) Cobros Deudas (Efectivo):</span>
+      <span>+${thermalMoney(debtPaymentsCash, "ARS")}</span>
+    </div>
+  ` : ""}
+  ${otherCashIncomes > 0 ? `
+    <div class="row">
+      <span>(+) Otros Ingresos / Aportes:</span>
+      <span>+${thermalMoney(otherCashIncomes, "ARS")}</span>
+    </div>
+  ` : ""}
+  ${debtPaymentsOther > 0 ? `
+    <div class="row" style="font-size: 0.92em; color: #333;">
+      <span>(+) Cobros Deudas (Digital/Transf):</span>
+      <span>+${thermalMoney(debtPaymentsOther, "ARS")}</span>
+    </div>
+  ` : ""}
+  ${debtPaymentsList.length > 0 ? `
+    <div style="margin: 3px 0; padding-left: 6px; font-size: 0.88em; border-left: 1px dashed #666;">
+      ${debtPaymentsList.map((d: any) => `
+        <div class="row">
+          <span>· ${String(d.customer_name || d.debt_payment_kind || "Cobro").replace(/[<>&]/g, "")} (${String(d.payment_method || "Efectivo").replace(/[<>&]/g, "")})</span>
+          <span>+${thermalMoney(Number(d.amount || 0), "ARS")}</span>
+        </div>
+      `).join("")}
     </div>
   ` : ""}
   ${cashExpenses > 0 ? `

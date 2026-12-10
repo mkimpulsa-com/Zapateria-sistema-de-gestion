@@ -1307,6 +1307,8 @@ export default function StoreApp({
       open={Boolean(adjustingCustomer)}
       onOpenChange={v => !v && setAdjustingCustomer(null)}
       busy={busy}
+      bankAccounts={data?.bankAccounts || []}
+      settings={data?.settings}
       onSubmit={async (payload) => {
         const ok = await action(payload, "Saldo actualizado exitosamente");
         if (ok) setAdjustingCustomer(null);
@@ -1456,6 +1458,7 @@ export default function StoreApp({
         onOpenChange={setCloseShiftModal}
         activeShift={data.activeShift}
         sales={data?.sales || []}
+        cashMovements={data?.movements || []}
         pettyCashMovements={data?.pettyCashMovements || []}
         pettyCashBalanceArs={data?.stats?.pettyCashBalanceArs || 0}
         pettyCashBalanceBrl={data?.stats?.pettyCashBalanceBrl || 0}
@@ -1471,6 +1474,7 @@ export default function StoreApp({
       onOpenChange={(v) => !v && setViewingShift(null)}
       shift={viewingShift}
       sales={data?.sales || []}
+      cashMovements={data?.movements || []}
       pettyCashMovements={data?.pettyCashMovements || []}
       pettyCashBalanceArs={data?.stats?.pettyCashBalanceArs || 0}
       pettyCashBalanceBrl={data?.stats?.pettyCashBalanceBrl || 0}

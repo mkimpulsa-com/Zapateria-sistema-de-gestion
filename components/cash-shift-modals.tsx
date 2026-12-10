@@ -554,11 +554,153 @@ function ShiftPettyCashSection({
   );
 }
 
+function ShiftDebtPaymentsSection({
+  shift,
+  movements = [],
+}: {
+  shift: any;
+  movements?: any[];
+}) {
+  const [expanded, setExpanded] = useState(true);
+
+  const debtPayments = useMemo(() => {
+    if (Array.isArray(shift?.debt_payments_list) && shift.debt_payments_list.length > 0) {
+      return shift.debt_payments_list;
+    }
+    if (!shift?.opened_at) return [];
+    const openTime = String(shift.opened_at);
+    const closeTime = shift.closed_at ? String(shift.closed_at) : "";
+    return (movements || [])
+      .filter((m: any) => {
+        if (m.type !== "ingreso") return false;
+        const cat = String(m.category || "").toLowerCase();
+        const isDebt = m.is_debt_payment === true || cat === "cobro de deuda" || cat === "cobro cliente" || cat.includes("cta. cte");
+        if (!isDebt) return false;
+        if (m.shift_id && shift.id && String(m.shift_id) === String(shift.id)) return true;
+        const t = String(m.created_at || "");
+        return closeTime ? t >= openTime && t <= closeTime : t >= openTime;
+      })
+      .map((m: any) => {
+        const pm = String(m.payment_method || m.description || "").toLowerCase();
+        const isCash = m.is_cash === false
+          ? false
+          : m.is_cash === true
+            ? true
+            : !(pm.includes("transferencia") || pm.includes("mercado pago") || pm.includes("tarjeta") || pm.includes("pix") || pm.includes("cheque"));
+        return {
+          id: m.id,
+          customer_name: m.customer_name || "",
+          description: m.description || "Cobro de deuda",
+          debt_payment_kind: m.debt_payment_kind || "Cobro de deuda",
+          payment_method: m.payment_method || (isCash ? "Efectivo" : "Transferencia"),
+          currency: m.currency === "BRL" ? "BRL" : "ARS",
+          amount: Number(m.amount || 0),
+          amount_currency: Number(m.amount_currency ?? m.amount ?? 0),
+          is_cash: isCash,
+          bank_account_name: m.bank_account_name || "",
+          created_at: m.created_at || "",
+        };
+      })
+      .sort((a: any, b: any) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+  }, [shift, movements]);
+
+  if (debtPayments.length === 0) return null;
+
+  const totalCash = debtPayments.filter((d: any) => d.is_cash).reduce((s: number, d: any) => s + Number(d.amount || 0), 0);
+  const totalOther = debtPayments.filter((d: any) => !d.is_cash).reduce((s: number, d: any) => s + Number(d.amount || 0), 0);
+  const totalAll = totalCash + totalOther;
+
+  return (
+    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/5 overflow-hidden text-xs">
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center justify-between p-2.5 font-semibold hover:bg-emerald-500/10 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          <Wallet className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span className="font-bold text-foreground">
+            Cobros de Deudas / Cta. Cte.
+          </span>
+          <Badge variant="secondary" className="text-[10px] h-5 px-1.5 font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
+            {debtPayments.length} {debtPayments.length === 1 ? "cobro" : "cobros"} · +{formatMoney(totalAll, "ARS")}
+          </Badge>
+        </div>
+        <div className="flex items-center gap-1.5 text-muted-foreground text-[11px]">
+          <span>{expanded ? "Ocultar" : "Ver detalle"}</span>
+          {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+        </div>
+      </button>
+
+      <div className="px-3 pb-2 pt-1 border-t border-emerald-500/15 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
+          Efectivo (suma a cajón): <strong className="font-mono">+{formatMoney(totalCash, "ARS")}</strong>
+        </span>
+        {totalOther > 0 && (
+          <span className="text-blue-700 dark:text-blue-300 font-semibold">
+            Digital / Banco: <strong className="font-mono">+{formatMoney(totalOther, "ARS")}</strong>
+          </span>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="border-t border-emerald-500/20 divide-y divide-border/50 max-h-48 overflow-y-auto bg-background/70">
+          {debtPayments.map((d: any, idx: number) => {
+            const timeStr = d.created_at
+              ? new Date(d.created_at).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })
+              : "";
+            return (
+              <div key={d.id || idx} className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-foreground">
+                      {d.customer_name || d.debt_payment_kind || "Cobro de deuda"}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${
+                        d.is_cash
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                          : "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30"
+                      }`}
+                    >
+                      {d.payment_method || (d.is_cash ? "Efectivo" : "Transferencia")}
+                    </span>
+                    {d.bank_account_name && (
+                      <span className="text-[10px] text-muted-foreground">({d.bank_account_name})</span>
+                    )}
+                    {timeStr && <span className="text-[10px] text-muted-foreground font-mono">· {timeStr} hs</span>}
+                  </div>
+                  {d.description && (
+                    <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                      {d.description}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="font-mono font-black text-emerald-600 dark:text-emerald-400 block">
+                    +{formatMoney(Number(d.amount || 0), "ARS")}
+                  </span>
+                  {d.currency === "BRL" && (
+                    <span className="font-mono text-[9.5px] text-muted-foreground block">
+                      ({formatMoney(Number(d.amount_currency || 0), "BRL")})
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface CloseCashShiftModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   activeShift: any;
   sales?: any[];
+  cashMovements?: any[];
   pettyCashMovements?: any[];
   pettyCashBalanceArs?: number;
   pettyCashBalanceBrl?: number;
@@ -588,6 +730,7 @@ export function CloseCashShiftModal({
   onOpenChange,
   activeShift,
   sales = [],
+  cashMovements = [],
   pettyCashMovements = [],
   pettyCashBalanceArs,
   pettyCashBalanceBrl,
@@ -624,12 +767,16 @@ export function CloseCashShiftModal({
   const salesCount = Number(shift.sales_count || 0);
   const cashIncomes = Number(shift.cash_incomes || 0);
   const cashExpenses = Number(shift.cash_expenses || 0);
+  const debtPaymentsCash = Number(shift.debt_payments_cash || 0);
+  const debtPaymentsOther = Number(shift.debt_payments_other || 0);
+  const debtPaymentsCount = Number(shift.debt_payments_count || 0);
+  const manualCashIncomes = Math.max(0, cashIncomes - debtPaymentsCash);
 
   const expectedCash = Number(shift.expected_cash !== undefined ? shift.expected_cash : (initialCash + cashSales + cashIncomes - cashExpenses));
   const expectedCashArs = Number(shift.expected_cash_ars !== undefined ? shift.expected_cash_ars : (initialCashArs + cashSalesArs + cashIncomes - cashExpenses));
   const expectedCashBrl = Number(shift.expected_cash_brl !== undefined ? shift.expected_cash_brl : (initialCashBrl + cashSalesBrl));
 
-  const hasMultiCurrency = initialCashBrl > 0 || cashSalesBrl > 0;
+  const hasMultiCurrency = initialCashBrl > 0 || cashSalesBrl > 0 || expectedCashBrl > 0;
 
   const [actualCashArs, setActualCashArs] = useState<number>(0);
   const [actualCashBrl, setActualCashBrl] = useState<number>(0);
@@ -800,11 +947,19 @@ export function CloseCashShiftModal({
                 </div>
               )}
 
-              {cashIncomes > 0 && (
+              {debtPaymentsCash > 0 && (
                 <div className="flex justify-between">
-                  <span>(+) Ingresos / Aportes de Caja:</span>
+                  <span>(+) Cobros de Deudas en Efectivo:</span>
                   <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                    +{formatMoney(cashIncomes, "ARS")}
+                    +{formatMoney(debtPaymentsCash, "ARS")}
+                  </span>
+                </div>
+              )}
+              {manualCashIncomes > 0 && (
+                <div className="flex justify-between">
+                  <span>(+) Otros Ingresos / Aportes de Caja:</span>
+                  <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                    +{formatMoney(manualCashIncomes, "ARS")}
                   </span>
                 </div>
               )}
@@ -832,13 +987,26 @@ export function CloseCashShiftModal({
               </div>
             )}
 
-            {otherSales > 0 && (
-              <div className="pt-1 border-t text-[11px] text-muted-foreground flex justify-between">
-                <span>Ventas por Transferencia / Tarjeta:</span>
-                <span className="font-mono font-medium">{formatMoney(otherSales, "ARS")}</span>
+            {(otherSales > 0 || debtPaymentsOther > 0) && (
+              <div className="pt-1.5 border-t text-[11px] text-muted-foreground space-y-0.5">
+                {otherSales > 0 && (
+                  <div className="flex justify-between">
+                    <span>Ventas por Transferencia / Tarjeta / PIX:</span>
+                    <span className="font-mono font-medium text-blue-600 dark:text-blue-400">+{formatMoney(otherSales, "ARS")}</span>
+                  </div>
+                )}
+                {debtPaymentsOther > 0 && (
+                  <div className="flex justify-between">
+                    <span>(+) Cobros de Deudas (Transf. / Digital / PIX):</span>
+                    <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">+{formatMoney(debtPaymentsOther, "ARS")}</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
+
+          {/* Desglose de Cobros de Deudas / Cuenta Corriente del Turno */}
+          <ShiftDebtPaymentsSection shift={activeShift} movements={cashMovements} />
 
           {/* Desglose Prolijo y Compacto de Ventas del Turno */}
           <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
@@ -1304,6 +1472,7 @@ interface CashShiftDetailModalProps {
   onOpenChange: (open: boolean) => void;
   shift: any;
   sales?: any[];
+  cashMovements?: any[];
   pettyCashMovements?: any[];
   pettyCashBalanceArs?: number;
   pettyCashBalanceBrl?: number;
@@ -1315,6 +1484,7 @@ export function CashShiftDetailModal({
   onOpenChange,
   shift,
   sales = [],
+  cashMovements = [],
   pettyCashMovements = [],
   pettyCashBalanceArs,
   pettyCashBalanceBrl,
@@ -1430,9 +1600,21 @@ export function CashShiftDetailModal({
               <span className="text-muted-foreground">Ventas Digitales / Transf:</span>
               <span className="font-mono font-semibold">{formatMoney(otherSales, "ARS")}</span>
             </div>
+            {Number(shift.debt_payments_cash || 0) > 0 && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">(+) Cobros de Deudas (Efectivo):</span>
+                <span className="font-mono font-semibold text-emerald-600">+{formatMoney(Number(shift.debt_payments_cash || 0), "ARS")}</span>
+              </div>
+            )}
+            {Number(shift.debt_payments_other || 0) > 0 && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">(+) Cobros de Deudas (Digital/Transf.):</span>
+                <span className="font-mono font-semibold text-emerald-600">+{formatMoney(Number(shift.debt_payments_other || 0), "ARS")}</span>
+              </div>
+            )}
             <div className="flex justify-between font-bold pt-1 border-t">
-              <span>Total Ventas Turno:</span>
-              <span className="font-mono">{formatMoney(totalSales, "ARS")}</span>
+              <span>Total Recaudado Turno:</span>
+              <span className="font-mono">{formatMoney(totalSales + Number(shift.debt_payments_total || 0), "ARS")}</span>
             </div>
             <div className="flex justify-between pt-1 border-t">
               <span className="text-muted-foreground">Efectivo Esperado:</span>
@@ -1467,6 +1649,9 @@ export function CashShiftDetailModal({
               </>
             )}
           </div>
+
+          {/* Desglose de Cobros de Deudas / Cuenta Corriente del Turno */}
+          <ShiftDebtPaymentsSection shift={shift} movements={cashMovements} />
 
           {/* Desglose Prolijo y Compacto de Ventas del Turno */}
           <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
