@@ -54,6 +54,7 @@ import { OpenCashShiftModal, CloseCashShiftModal, CashShiftDetailModal } from "@
 import { CashShiftReports } from "@/components/cash-shift-reports";
 import { PettyCashView } from "@/components/petty-cash-view";
 import { ExpensesView } from "@/components/expenses-view";
+import { AccountSecurityView } from "@/components/account-security-view";
 import { printShiftCloseThermalTicket } from "@/lib/thermal-printer";
 import { cleanBarcodeScan, isBarcodeMatch } from "@/lib/barcode";
 import { downloadOrderControlPdf } from "@/lib/order-pdf";
@@ -7285,6 +7286,7 @@ function SettingsCenter({ data, onSave, busy, dark, setDark, setToast, uid, setM
     <Tabs defaultValue="negocio" className="settings-center">
       <TabsList className="settings-tabs-list flex-wrap h-auto gap-1">
         <TabsTrigger value="negocio"><Store />Negocio</TabsTrigger>
+        <TabsTrigger value="seguridad"><Lock className="size-4" />Seguridad y Clave</TabsTrigger>
         <TabsTrigger value="personal"><Users className="size-4" />Personal y Cajeras</TabsTrigger>
         <TabsTrigger value="categorias"><FolderTree />Categorías</TabsTrigger>
         <TabsTrigger value="bancos"><Landmark />Cuentas bancarias</TabsTrigger>
@@ -7339,12 +7341,16 @@ function SettingsCenter({ data, onSave, busy, dark, setDark, setToast, uid, setM
           </div>
         </SettingsFormCard>
       </TabsContent>
+      <TabsContent value="seguridad">
+        <AccountSecurityView setToast={setToast} />
+      </TabsContent>
       <TabsContent value="personal">
         <StaffSettingsView
           staff={data.staff || []}
           onSave={onSave}
           busy={busy}
           storeName={settings.business_name}
+          setToast={setToast}
         />
       </TabsContent>
       <TabsContent value="categorias">

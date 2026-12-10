@@ -15,7 +15,10 @@ import {
   User,
   Power,
   ShieldAlert,
+  KeyRound,
 } from "lucide-react";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +54,7 @@ interface StaffSettingsViewProps {
   onSave: (payload: any, message: string) => Promise<any>;
   busy: boolean;
   storeName?: string;
+  setToast?: (msg: string) => void;
 }
 
 export function StaffSettingsView({
@@ -58,11 +62,27 @@ export function StaffSettingsView({
   onSave,
   busy,
   storeName = "CR BAZAR",
+  setToast,
 }: StaffSettingsViewProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [deletingStaff, setDeletingStaff] = useState<any | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState("");
+  const [sendingResetFor, setSendingResetFor] = useState<string>("");
+
+  const handleSendCashierPasswordReset = async (item: any) => {
+    const email = String(item.email || "").trim();
+    if (!auth || !email) return;
+    setSendingResetFor(email);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setToast?.(`Enlace para cambiar clave enviado a ${email}`);
+    } catch (err: any) {
+      setToast?.(err?.message || "No se pudo enviar el correo de cambio de clave.");
+    } finally {
+      setSendingResetFor("");
+    }
+  };
 
   const handleCreateCashier = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -249,6 +269,17 @@ export function StaffSettingsView({
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy || sendingResetFor === item.email}
+                              onClick={() => handleSendCashierPasswordReset(item)}
+                              className="h-8 gap-1 rounded-lg text-xs"
+                              title="Enviar enlace por correo para cambiar la clave"
+                            >
+                              <KeyRound className="size-3.5 text-primary" />
+                              {sendingResetFor === item.email ? "Enviando…" : "Clave"}
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
