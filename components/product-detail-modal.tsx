@@ -157,6 +157,9 @@ export function ProductDetailModal({
                   src={activeImage}
                   alt={product.name}
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
                   className="size-full object-cover"
                 />
               ) : (

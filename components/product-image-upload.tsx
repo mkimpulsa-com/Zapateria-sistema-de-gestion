@@ -28,14 +28,26 @@ interface ProductImageUploadProps {
   value?: string | string[];
   values?: string[];
   onChange?: (urls: string[]) => void;
+  onUploadingChange?: (uploading: boolean) => void;
   name?: string;
   maxImages?: number;
 }
+
+const isExpiringMetaUrl = (url: string) => {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes("whatsapp.net") ||
+    lower.includes("fbcdn.net") ||
+    lower.includes("scontent") ||
+    lower.includes("cdninstagram.com")
+  );
+};
 
 export function ProductImageUpload({
   value,
   values,
   onChange,
+  onUploadingChange,
   name = "imageUrl",
   maxImages = 10,
 }: ProductImageUploadProps) {
@@ -64,14 +76,22 @@ export function ProductImageUpload({
   const [showUrlInput, setShowUrlInput] = useState<boolean>(false);
   const [tempUrl, setTempUrl] = useState<string>("");
   const [optimizedInfo, setOptimizedInfo] = useState<string>("");
+  const [urlWarning, setUrlWarning] = useState<string>("");
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
   const [previewZoomUrl, setPreviewZoomUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    onUploadingChange?.(isUploading);
+  }, [isUploading, onUploadingChange]);
 
   // Sincronizar si cambia la prop value/values externamente (ej: cambio de producto a editar)
   useEffect(() => {
     const updated = parseInitialImages();
     setImages(updated);
+    setBrokenUrls({});
+    setUrlWarning("");
   }, [value, values, maxImages]);
 
   const updateImagesList = (newImages: string[]) => {
@@ -130,7 +150,18 @@ export function ProductImageUpload({
       setUploadProgress("");
     }
 
-    // Fallback: guardar URL directa
+    // Si el servidor bloqueó la descarga (CORS) y es un enlace temporal de WhatsApp/Meta que expira en horas,
+    // avisar al usuario para que use "Copiar imagen" + Ctrl+V y la foto se guarde permanentemente en Firebase Storage.
+    if (isExpiringMetaUrl(clean)) {
+      setUrlWarning(
+        "WhatsApp / Meta bloquea enlaces directos y estos vencen en 24-72 hs (por eso dejan de verse). Para guardarla para siempre: hacé clic derecho en la foto en WhatsApp → 'Copiar imagen' y pegala acá con Ctrl+V (o descargala y subila)."
+      );
+      setTempUrl("");
+      return;
+    }
+
+    // Fallback para otras URLs públicas permanentes
+    setUrlWarning("");
     updateImagesList([...images, clean]);
     setOptimizedInfo("✓ Enlace de imagen agregado");
     setTempUrl("");
@@ -454,26 +485,56 @@ export function ProductImageUpload({
           </div>
         )}
 
-        {/* Galería de imágenes cargadas */}
+      {urlWarning && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+          <AlertCircle className="size-4 shrink-0 mt-0.5 text-amber-600" />
+          <div className="space-y-0.5">
+            <p className="font-bold">Enlace temporal de WhatsApp / Meta bloqueado</p>
+            <p className="leading-snug">{urlWarning}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Galería de imágenes cargadas */}
         {images.length > 0 && !isUploading && (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
             {images.map((imgUrl, index) => {
               const isCover = index === 0;
+              const isBroken = Boolean(brokenUrls[imgUrl]);
+              const isTempMeta = isExpiringMetaUrl(imgUrl);
               return (
                 <div
                   key={`${imgUrl}-${index}`}
                   className={`group relative aspect-square rounded-2xl overflow-hidden border-2 transition-all shadow-xs bg-muted/30 ${
-                    isCover
-                      ? "border-primary ring-2 ring-primary/20 shadow-sm"
-                      : "border-border/80 hover:border-border"
+                    isBroken
+                      ? "border-red-500 ring-2 ring-red-500/20"
+                      : isCover
+                        ? "border-primary ring-2 ring-primary/20 shadow-sm"
+                        : "border-border/80 hover:border-border"
                   }`}
                 >
-                  <img
-                    src={imgUrl}
-                    alt={`Foto ${index + 1}`}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
+                  {isBroken ? (
+                    <div className="h-full w-full flex flex-col items-center justify-center p-2 text-center bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400">
+                      <AlertCircle className="size-6 mb-1" />
+                      <span className="text-[10px] font-black leading-tight">Foto vencida / rota</span>
+                      <span className="text-[9px] opacity-80 mt-0.5">Eliminala y pegá con Ctrl+V</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={imgUrl}
+                      alt={`Foto ${index + 1}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => setBrokenUrls((prev) => ({ ...prev, [imgUrl]: true }))}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  )}
+                  {!isBroken && isTempMeta && (
+                    <div className="absolute bottom-1 left-1 right-1 pointer-events-none">
+                      <span className="block text-center bg-amber-600/90 text-white font-bold text-[8.5px] px-1 py-0.5 rounded">
+                        Enlace temporal (vence)
+                      </span>
+                    </div>
+                  )}
 
                   {/* Badge de Portada / Número */}
                   <div className="absolute top-1.5 left-1.5 pointer-events-none flex items-center gap-1">

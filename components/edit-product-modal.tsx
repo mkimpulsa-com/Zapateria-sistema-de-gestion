@@ -77,6 +77,8 @@ export function EditProductModal({
   const [vatRate, setVatRate] = useState<number>(0);
   const [isCustomVat, setIsCustomVat] = useState<boolean>(false);
   const [barcode, setBarcode] = useState<string>("");
+  const [uploadedImages, setUploadedImages] = useState<string[]>([]);
+  const [isUploadingImages, setIsUploadingImages] = useState<boolean>(false);
 
   const currency: "ARS" | "BRL" = settings?.currency === "BRL" ? "BRL" : "ARS";
   const isArs = currency === "ARS";
@@ -144,6 +146,11 @@ export function EditProductModal({
       setWholesalePrice(product.wholesale_currency && product.wholesale_original !== undefined ? Number(product.wholesale_original) || 0 : Number(product.wholesale_price) || 0);
       setRetailPrice(product.retail_currency && product.retail_original !== undefined ? Number(product.retail_original) || 0 : Number(product.retail_price) || 0);
       setBarcode(String(product.barcode || ""));
+      const initialImgs = Array.isArray(product.images) && product.images.length > 0
+        ? product.images.filter(Boolean)
+        : (product.image_url ? [String(product.image_url)] : []);
+      setUploadedImages(initialImgs);
+      setIsUploadingImages(false);
       const initialVat = Number(product.vat_rate !== undefined ? product.vat_rate : (settings?.default_vat_rate !== undefined ? settings.default_vat_rate : 0));
       setVatRate(initialVat);
       setIsCustomVat(![0, 10.5, 21, 27].includes(initialVat));
@@ -225,14 +232,12 @@ export function EditProductModal({
       }
     }
 
-    let imagesList: string[] = [];
-    if (typeof data.imagesJson === "string") {
+    let imagesList: string[] = uploadedImages.filter(Boolean);
+    if (imagesList.length === 0 && typeof data.imagesJson === "string") {
       try {
-        imagesList = JSON.parse(data.imagesJson);
+        const parsed = JSON.parse(data.imagesJson);
+        if (Array.isArray(parsed) && parsed.length > 0) imagesList = parsed.filter(Boolean);
       } catch {}
-    }
-    if (imagesList.length === 0 && data.imageUrl) {
-      imagesList = [String(data.imageUrl)];
     }
 
     const costBaseVal = toBase(cost, costCurrency);
@@ -306,7 +311,9 @@ export function EditProductModal({
             {/* Subida y preview de fotos (hasta 10 fotos) */}
             <div className="rounded-2xl border border-border/70 bg-card/60 p-3.5 shadow-2xs">
               <ProductImageUpload
-                value={Array.isArray(product.images) && product.images.length > 0 ? product.images : (product.image_url || "")}
+                values={uploadedImages}
+                onChange={setUploadedImages}
+                onUploadingChange={setIsUploadingImages}
                 maxImages={10}
               />
             </div>
@@ -936,10 +943,10 @@ export function EditProductModal({
             </Button>
             <Button
               type="submit"
-              disabled={busy}
+              disabled={busy || isUploadingImages}
               className="rounded-xl px-6 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold shadow-md hover:shadow-lg transition-all"
             >
-              {busy ? "Guardando..." : "Guardar cambios"}
+              {isUploadingImages ? "Subiendo foto..." : busy ? "Guardando..." : "Guardar cambios"}
             </Button>
           </div>
         </form>

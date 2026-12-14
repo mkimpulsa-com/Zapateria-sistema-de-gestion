@@ -1853,7 +1853,7 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
   const [localSearch, setLocalSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("todas");
   const [brandFilter, setBrandFilter] = useState("todas");
-  const [stockFilter, setStockFilter] = useState<"todos" | "disponible" | "bajo" | "agotado">("todos");
+  const [stockFilter, setStockFilter] = useState<"todos" | "disponible" | "bajo" | "agotado" | "sin_foto">("todos");
   const [sortBy, setSortBy] = useState<"recientes" | "nombre" | "precio_asc" | "precio_desc" | "stock_desc" | "stock_asc">("recientes");
 
   const baseProducts: Product[] = filtered || [];
@@ -1879,11 +1879,18 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [baseProducts]);
 
+  const isMissingOrTempImage = (p: Product) => {
+    const url = String(p.image_url || (Array.isArray(p.images) && p.images[0]) || "").trim().toLowerCase();
+    if (!url) return true;
+    return url.startsWith("blob:") || url.includes("whatsapp.net") || url.includes("fbcdn.net") || url.includes("scontent") || url.includes("cdninstagram.com");
+  };
+
   // Contadores por estado de stock
   const stockCounts = useMemo(() => {
     let disponible = 0;
     let bajo = 0;
     let agotado = 0;
+    let sinFoto = 0;
     baseProducts.forEach((p: Product) => {
       const st = Number(p.total_stock) || 0;
       const minSt = Number(p.min_stock) || 3;
@@ -1892,8 +1899,9 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
         disponible++;
         if (st <= minSt) bajo++;
       }
+      if (isMissingOrTempImage(p)) sinFoto++;
     });
-    return { todos: baseProducts.length, disponible, bajo, agotado };
+    return { todos: baseProducts.length, disponible, bajo, agotado, sinFoto };
   }, [baseProducts]);
 
   // Aplicar búsqueda local, filtros y ordenamiento
@@ -1911,6 +1919,7 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
       if (stockFilter === "disponible" && st <= 0) return false;
       if (stockFilter === "bajo" && (st <= 0 || st > minSt)) return false;
       if (stockFilter === "agotado" && st > 0) return false;
+      if (stockFilter === "sin_foto" && !isMissingOrTempImage(p)) return false;
 
       if (q) {
         const hay = [
@@ -2125,6 +2134,7 @@ function Products({ data, filtered, setModal, onView, onEdit, onAdjust, onDelete
               { id: "disponible", label: "Con stock", count: stockCounts.disponible },
               { id: "bajo", label: "Stock bajo", count: stockCounts.bajo },
               { id: "agotado", label: "Sin stock", count: stockCounts.agotado },
+              { id: "sin_foto", label: "Sin foto / Vencida", count: stockCounts.sinFoto },
             ] as const).map((tab) => {
               const active = stockFilter === tab.id;
               return (
@@ -2392,7 +2402,7 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
   const [localSearch, setLocalSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("todas");
   const [brandFilter, setBrandFilter] = useState("todas");
-  const [stockFilter, setStockFilter] = useState<"todos" | "disponible" | "bajo" | "agotado">("todos");
+  const [stockFilter, setStockFilter] = useState<"todos" | "disponible" | "bajo" | "agotado" | "sin_foto">("todos");
   const [sortBy, setSortBy] = useState<"recientes" | "nombre" | "stock_desc" | "stock_asc">("recientes");
 
   const handleChangeViewMode = (mode: "grid" | "list") => {
@@ -2424,10 +2434,17 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [baseProducts]);
 
+  const isMissingOrTempImage = (p: Product) => {
+    const url = String(p.image_url || (Array.isArray(p.images) && p.images[0]) || "").trim().toLowerCase();
+    if (!url) return true;
+    return url.startsWith("blob:") || url.includes("whatsapp.net") || url.includes("fbcdn.net") || url.includes("scontent") || url.includes("cdninstagram.com");
+  };
+
   const stockCounts = useMemo(() => {
     let disponible = 0;
     let bajo = 0;
     let agotado = 0;
+    let sinFoto = 0;
     baseProducts.forEach((p: Product) => {
       const st = Number(p.total_stock) || 0;
       const minSt = Number(p.min_stock) || 3;
@@ -2436,8 +2453,9 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
         disponible++;
         if (st <= minSt) bajo++;
       }
+      if (isMissingOrTempImage(p)) sinFoto++;
     });
-    return { todos: baseProducts.length, disponible, bajo, agotado };
+    return { todos: baseProducts.length, disponible, bajo, agotado, sinFoto };
   }, [baseProducts]);
 
   const productsList = useMemo(() => {
@@ -2454,6 +2472,7 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
       if (stockFilter === "disponible" && st <= 0) return false;
       if (stockFilter === "bajo" && (st <= 0 || st > minSt)) return false;
       if (stockFilter === "agotado" && st > 0) return false;
+      if (stockFilter === "sin_foto" && !isMissingOrTempImage(p)) return false;
 
       if (q) {
         const hay = [
@@ -2609,6 +2628,7 @@ function Inventory({ data, filtered, adjust, isCashier, onView, onAddToCart }: a
               { id: "disponible", label: "Con stock", count: stockCounts.disponible },
               { id: "bajo", label: "Stock bajo", count: stockCounts.bajo },
               { id: "agotado", label: "Sin stock", count: stockCounts.agotado },
+              { id: "sin_foto", label: "Sin foto / Vencida", count: stockCounts.sinFoto },
             ] as const).map((tab) => {
               const active = stockFilter === tab.id;
               return (

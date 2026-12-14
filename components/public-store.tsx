@@ -741,6 +741,9 @@ export function PublicStore({ settings, products, channel = "minorista", storeUi
                               src={coverUrl}
                               alt={p.name}
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
                               className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-300"
                               loading="lazy"
                             />
