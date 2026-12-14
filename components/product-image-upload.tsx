@@ -121,30 +121,47 @@ export function ProductImageUpload({
     setUploadProgress("Descargando y optimizando imagen...");
 
     try {
-      // Intentar descargar la imagen para independizarla de WhatsApp/servidor externo y guardarla en Firebase Storage
-      const response = await fetch(clean, { mode: "cors", referrerPolicy: "no-referrer" });
-      if (response.ok) {
-        const blob = await response.blob();
-        if (blob && blob.type.startsWith("image/")) {
-          const file = new File([blob], `imported-${Date.now()}.webp`, { type: blob.type });
-          const result = await compressImageFile(file, {
-            maxWidth: 1200,
-            maxHeight: 1200,
-            quality: 0.82,
-            outputFormat: "image/webp",
-          });
-          const uploadedUrl = await uploadProductImage(result.file);
-          if (uploadedUrl) {
-            updateImagesList([...images, uploadedUrl]);
-            setOptimizedInfo("✓ Imagen importada y guardada permanentemente en WebP");
-            setTempUrl("");
-            setShowUrlInput(false);
-            return;
+      // 1. Intentar descargar la imagen directo con CORS o vía proxy CORS (wsrv.nl) para guardarla permanentemente en Firebase Storage
+      let blob: Blob | null = null;
+      try {
+        const directRes = await fetch(clean, { mode: "cors", referrerPolicy: "no-referrer" });
+        if (directRes.ok) {
+          const b = await directRes.blob();
+          if (b && b.type.startsWith("image/")) blob = b;
+        }
+      } catch {}
+
+      if (!blob && (clean.startsWith("http://") || clean.startsWith("https://"))) {
+        try {
+          const proxyUrl = `https://wsrv.nl/?url=${encodeURIComponent(clean)}&output=webp&w=1200&q=82`;
+          const proxyRes = await fetch(proxyUrl, { mode: "cors" });
+          if (proxyRes.ok) {
+            const b = await proxyRes.blob();
+            if (b && b.type.startsWith("image/")) blob = b;
           }
+        } catch {}
+      }
+
+      if (blob) {
+        const file = new File([blob], `imported-${Date.now()}.webp`, { type: blob.type || "image/webp" });
+        const result = await compressImageFile(file, {
+          maxWidth: 1200,
+          maxHeight: 1200,
+          quality: 0.82,
+          outputFormat: "image/webp",
+        });
+        const uploadedUrl = await uploadProductImage(result.file);
+        if (uploadedUrl) {
+          setUrlWarning("");
+          updateImagesList([...images, uploadedUrl]);
+          setOptimizedInfo("✓ Imagen importada y guardada permanentemente en tu Firebase Storage (WebP)");
+          setTempUrl("");
+          setShowUrlInput(false);
+          return;
         }
       }
     } catch {
-      // Si CORS o el host no permite fetch directo, guardamos la URL asegurando no-referrer
+      // Si falla todo, continúa al chequeo de fallback
     } finally {
       setIsUploading(false);
       setUploadProgress("");

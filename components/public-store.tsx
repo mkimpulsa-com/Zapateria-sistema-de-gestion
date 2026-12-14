@@ -77,6 +77,49 @@ interface PublicStoreProps {
   storeUid: string;
 }
 
+function StoreProductImage({
+  src,
+  alt,
+  className,
+  fallbackClassName = "flex flex-col items-center justify-center text-slate-400 p-4 w-full h-full",
+  showLabel = true,
+  loading = "lazy",
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+  fallbackClassName?: string;
+  showLabel?: boolean;
+  loading?: "lazy" | "eager";
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className={fallbackClassName}>
+        <Store className={showLabel ? "w-12 h-12 stroke-[1.5] mb-1 text-slate-300" : "w-6 h-6 text-slate-300"} />
+        {showLabel && <span className="text-[11px] font-medium text-slate-400">Sin foto</span>}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      loading={loading}
+      decoding="async"
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  );
+}
+
 export function PublicStore({ settings, products, channel = "minorista", storeUid }: PublicStoreProps) {
   const [activeChannel, setActiveChannel] = useState<"mayorista" | "minorista">(channel || "minorista");
   const isMayorista = activeChannel === "mayorista";
@@ -737,13 +780,9 @@ export function PublicStore({ settings, products, channel = "minorista", storeUi
                       >
                         {coverUrl ? (
                           <>
-                            <img
+                            <StoreProductImage
                               src={coverUrl}
                               alt={p.name}
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                              }}
                               className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-300"
                               loading="lazy"
                             />
@@ -1038,18 +1077,14 @@ export function PublicStore({ settings, products, channel = "minorista", storeUi
             ) : (
               cart.map((item) => (
                 <div key={item.id} className="py-3 flex gap-3 items-center">
-                  {item.imageUrl ? (
-                    <img
+                  <div className="w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                    <StoreProductImage
                       src={item.imageUrl}
                       alt={item.name}
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+                      showLabel={false}
+                      className="w-full h-full object-cover"
                     />
-                  ) : (
-                    <div className="w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
-                      <Store className="w-6 h-6 text-slate-300" />
-                    </div>
-                  )}
+                  </div>
 
                   <div className="min-w-0 flex-1">
                     <h4 className="text-xs font-bold text-slate-900 truncate">{item.name}</h4>
@@ -1132,11 +1167,11 @@ export function PublicStore({ settings, products, channel = "minorista", storeUi
               {/* Foto principal */}
               <div className="relative w-full h-64 sm:h-80 flex items-center justify-center p-4">
                 {detailImages.length > 0 ? (
-                  <img
+                  <StoreProductImage
                     key={detailImages[detailImageIndex]}
                     src={detailImages[detailImageIndex]}
                     alt={`${detailProduct.name} - foto ${detailImageIndex + 1}`}
-                    referrerPolicy="no-referrer"
+                    loading="eager"
                     className="max-h-full max-w-full object-contain rounded-2xl drop-shadow-md transition-all duration-300"
                   />
                 ) : (
@@ -1219,10 +1254,10 @@ export function PublicStore({ settings, products, channel = "minorista", storeUi
                       }`}
                       title={`Ver foto ${idx + 1}`}
                     >
-                      <img
+                      <StoreProductImage
                         src={imgUrl}
                         alt={`Miniatura ${idx + 1}`}
-                        referrerPolicy="no-referrer"
+                        showLabel={false}
                         className="w-full h-full object-cover"
                       />
                       {idx === 0 && (
