@@ -187,6 +187,9 @@ export function ProductDetailModal({
                       src={img}
                       alt={`${product.name} ${idx + 1}`}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
                       className="size-full object-cover"
                     />
                   </button>

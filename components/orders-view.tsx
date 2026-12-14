@@ -1188,6 +1188,9 @@ export function OrdersView({
                                 src={itemImg}
                                 alt={item.name}
                                 referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = "none";
+                                }}
                                 className="size-8 rounded-md object-cover border shrink-0 bg-muted/40 shadow-xs"
                                 loading="lazy"
                               />
@@ -1616,6 +1619,9 @@ export function OrdersView({
                               src={itemImg}
                               alt={item.name}
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
                               className="size-14 rounded-lg object-cover border shrink-0 bg-muted/40 shadow-xs"
                               loading="lazy"
                             />
@@ -1977,6 +1983,9 @@ export function OrdersView({
                                     src={itemImg}
                                     alt={item.name}
                                     referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = "none";
+                                    }}
                                     className="size-full object-cover"
                                     loading="lazy"
                                   />

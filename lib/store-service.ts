@@ -338,6 +338,19 @@ function accumulateShiftSaleTotals(shiftSales: any[], defaultRateArs = 250) {
 
   shiftSales.forEach((s: any) => {
     if (s.status === "cancelled") return;
+    if (s.is_split_brl_pix_payment || (s.is_split_payment && (Number(s.split_cash_brl || 0) > 0 || Number(s.split_pix_brl || 0) > 0))) {
+      const cBrl = Number(s.split_cash_brl || 0);
+      const pBrl = Number(s.split_pix_brl || 0);
+      const sRate = Math.max(0.0001, Number(s.exchange_rate_ars || s.exchange_rate || defaultRateArs));
+      if (cBrl > 0) {
+        cashSales += Math.round(cBrl * sRate);
+        cashSalesBrl = Math.round((cashSalesBrl + cBrl) * 100) / 100;
+      }
+      if (pBrl > 0) {
+        otherSales += Math.round(pBrl * sRate);
+      }
+      return;
+    }
     if (s.is_split_ars_payment || (s.is_split_payment && (Number(s.split_cash_ars || 0) > 0 || Number(s.split_transfer_ars || 0) > 0))) {
       const cArs = Number(s.split_cash_ars || 0);
       const tArs = Number(s.split_transfer_ars || 0);
@@ -402,8 +415,8 @@ export async function loadStore(uid?: string) {
     getDocs(userCol("products", userId)),
     getDocs(userCol("customers", userId)),
     getDocs(userCol("suppliers", userId)),
-    getDocs(query(userCol("sales", userId), orderBy("created_at", "desc"), limit(60))),
-    getDocs(query(userCol("cashMovements", userId), orderBy("created_at", "desc"), limit(60))),
+    getDocs(query(userCol("sales", userId), orderBy("created_at", "desc"), limit(300))),
+    getDocs(query(userCol("cashMovements", userId), orderBy("created_at", "desc"), limit(300))),
     getDocs(query(userCol("stockMovements", userId), orderBy("created_at", "desc"), limit(40))),
     getDocs(query(userCol("customerMovements", userId), orderBy("created_at", "desc"), limit(100))),
     getDocs(query(userCol("supplierMovements", userId), orderBy("created_at", "desc"), limit(100))),
@@ -1827,7 +1840,42 @@ export async function runStoreAction(body: any, uid?: string) {
   } else if (action === "delete_expense") {
     const expenseId = String(body.id || body.expenseId || "");
     if (!expenseId) throw new Error("Gasto no encontrado.");
-    await deleteDoc(userDoc("expenses", expenseId, userId));
+    const expenseRef = userDoc("expenses", expenseId, userId);
+    const expenseSnap = await getDoc(expenseRef);
+    const expenseData = expenseSnap.exists() ? (expenseSnap.data() as any) : null;
+
+    // Si el gasto había descontado de Caja, Caja Chica o Banco, revertir el movimiento vinculado
+    if (expenseData?.deduct_from === "cash") {
+      const cashSnap = await getDocs(query(userCol("cashMovements", userId), orderBy("created_at", "desc"), limit(200)));
+      const linked = withId(cashSnap).filter((m: any) => String(m.expense_id || "") === expenseId);
+      for (const m of linked) {
+        await deleteDoc(userDoc("cashMovements", m.id, userId));
+      }
+    } else if (expenseData?.deduct_from === "petty_cash") {
+      const pettySnap = await getDocs(query(userCol("pettyCashMovements", userId), orderBy("created_at", "desc"), limit(300)));
+      const linked = withId(pettySnap).filter((m: any) => String(m.expense_id || "") === expenseId);
+      for (const m of linked) {
+        await deleteDoc(userDoc("pettyCashMovements", m.id, userId));
+      }
+    } else if (expenseData?.deduct_from === "bank") {
+      const bankMovesSnap = await getDocs(query(userCol("bankMovements", userId), orderBy("created_at", "desc"), limit(200)));
+      const linked = withId(bankMovesSnap).filter((m: any) => String(m.expense_id || "") === expenseId);
+      for (const bm of linked) {
+        if (bm.account_id && bm.amount) {
+          const bRef = userDoc("bankAccounts", String(bm.account_id), userId);
+          const bSnap = await getDoc(bRef);
+          if (bSnap.exists()) {
+            await updateDoc(bRef, {
+              balance: Number(bSnap.data().balance || 0) + Number(bm.amount || 0),
+              updated_at: now(),
+            });
+          }
+        }
+        await deleteDoc(userDoc("bankMovements", bm.id, userId));
+      }
+    }
+
+    await deleteDoc(expenseRef);
   } else if (action === "transfer_petty_cash") {
     const amt = number(body.amount);
     if (!(amt > 0)) throw new Error("Ingresá un importe válido.");
