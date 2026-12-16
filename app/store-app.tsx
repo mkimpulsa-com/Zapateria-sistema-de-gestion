@@ -7275,6 +7275,7 @@ function CatalogConfigured({ data, products }: any) {
         open={Boolean(barcodeProduct)}
         onOpenChange={(v) => !v && setBarcodeProduct(null)}
         product={barcodeProduct}
+        products={data.products || products || []}
         settings={data.settings}
       />
     </div>

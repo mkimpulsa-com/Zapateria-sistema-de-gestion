@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,316 +11,461 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Printer, Download, Barcode, Copy, Check } from "lucide-react";
+import {
+  Printer,
+  Download,
+  Barcode,
+  Copy,
+  Check,
+  Plus,
+  Trash2,
+  Search,
+  AlertTriangle,
+  FileText,
+  Layers,
+} from "lucide-react";
 import { toast } from "sonner";
 
-import { BarcodeView } from "@/components/barcode-view";
-import { generateBarcodeSvg, isValidEan13, normalizeToValidEan13 } from "@/lib/barcode";
+import {
+  encodeBarcodeBits,
+  generateThermalBarcodePdf,
+  THERMAL_LABEL_SPEC,
+} from "@/lib/barcode-label-pdf";
+
+interface QueueProductItem {
+  id: string;
+  name: string;
+  model: string;
+  barcode: string;
+  stock: number;
+  quantity: number;
+}
 
 interface ProductBarcodeModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   product: any | null;
+  products?: any[];
   settings?: any;
+}
+
+function toQueueItem(prod: any, qty = 1): QueueProductItem {
+  const barcode = String(prod?.barcode || prod?.sku || "000000").trim();
+  const model = String(prod?.sku || prod?.model || prod?.brand || "").trim();
+  const stock = Math.max(0, Number(prod?.total_stock || 0));
+  return {
+    id: String(prod?.id || barcode || Math.random()),
+    name: String(prod?.name || "Producto").trim(),
+    model,
+    barcode,
+    stock,
+    quantity: Math.max(1, qty),
+  };
 }
 
 export function ProductBarcodeModal({
   open,
   onOpenChange,
   product,
-  settings = {},
+  products = [],
 }: ProductBarcodeModalProps) {
-  const previewRef = useRef<HTMLDivElement>(null);
-  const [quantity, setQuantity] = useState<number>(1);
-  const [showName, setShowName] = useState<boolean>(true);
+  const [queue, setQueue] = useState<QueueProductItem[]>([]);
   const [copied, setCopied] = useState<boolean>(false);
+  const [showAddPicker, setShowAddPicker] = useState<boolean>(false);
+  const [pickerSearch, setPickerSearch] = useState<string>("");
+  const [pdfUrl, setPdfUrl] = useState<string>("");
+  const [pdfStats, setPdfStats] = useState<{ totalLabels: number; totalPages: number }>({
+    totalLabels: 0,
+    totalPages: 0,
+  });
+  const pdfFrameRef = useRef<HTMLIFrameElement | null>(null);
+
+  // Inicializar cola con el producto seleccionado al abrir el modal
+  useEffect(() => {
+    if (open && product) {
+      setQueue([toQueueItem(product, 1)]);
+      setShowAddPicker(false);
+      setPickerSearch("");
+      setCopied(false);
+    }
+  }, [open, product]);
+
+  // Validaciones EAN-13 para los productos en cola
+  const queueValidations = useMemo(() => {
+    return queue.map((item) => {
+      const encoded = encodeBarcodeBits(item.barcode);
+      return {
+        id: item.id,
+        format: encoded.format,
+        isValidEan13: encoded.isValidEan13,
+        displayCode: encoded.displayCode,
+        warning: encoded.warning,
+      };
+    });
+  }, [queue]);
+
+  // Generar PDF vectorial 65×20 mm real para vista previa e impresión
+  useEffect(() => {
+    if (!open || queue.length === 0) {
+      setPdfUrl("");
+      setPdfStats({ totalLabels: 0, totalPages: 0 });
+      return;
+    }
+
+    let objectUrl = "";
+    try {
+      const { pdf, totalLabels, totalPages } = generateThermalBarcodePdf(
+        queue.map((item) => ({
+          name: item.name,
+          model: item.model,
+          barcode: item.barcode,
+          quantity: item.quantity,
+        }))
+      );
+      const blob = pdf.output("blob");
+      objectUrl = URL.createObjectURL(blob);
+      setPdfUrl(objectUrl);
+      setPdfStats({ totalLabels, totalPages });
+    } catch (err) {
+      console.error("Error generando vista previa PDF:", err);
+      setPdfUrl("");
+      setPdfStats({ totalLabels: 0, totalPages: 0 });
+    }
+
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [open, queue]);
+
+  const availableToAdd = useMemo(() => {
+    if (!showAddPicker || !Array.isArray(products)) return [];
+    const q = pickerSearch.trim().toLowerCase();
+    const inQueueIds = new Set(queue.map((item) => item.id));
+    return products
+      .filter((p) => {
+        if (inQueueIds.has(String(p.id))) return false;
+        if (!q) return true;
+        return [p.name, p.sku, p.barcode, p.brand]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      })
+      .slice(0, 12);
+  }, [showAddPicker, products, pickerSearch, queue]);
 
   if (!product) return null;
 
-  const barcodeValue = product.barcode || product.sku || "000000";
+  const updateItemQuantity = (id: string, nextQty: number) => {
+    const safeQty = Math.max(1, Math.min(500, Math.floor(nextQty) || 1));
+    setQueue((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, quantity: safeQty } : item))
+    );
+  };
 
-  const handlePrintOnlyBarcode = () => {
+  const removeItemFromQueue = (id: string) => {
+    setQueue((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const addProductToQueue = (prod: any) => {
+    setQueue((prev) => [...prev, toQueueItem(prod, 1)]);
+    setPickerSearch("");
+  };
+
+  const applyStockToAll = () => {
+    setQueue((prev) =>
+      prev.map((item) => ({
+        ...item,
+        quantity: Math.max(1, item.stock || 1),
+      }))
+    );
+  };
+
+  const handleDownloadPdf = () => {
+    if (queue.length === 0) return;
     try {
-      const existingFrame = document.getElementById("print-barcode-frame");
-      if (existingFrame) existingFrame.remove();
-
-      const iframe = document.createElement("iframe");
-      iframe.id = "print-barcode-frame";
-      iframe.style.position = "fixed";
-      iframe.style.right = "0";
-      iframe.style.bottom = "0";
-      iframe.style.width = "0";
-      iframe.style.height = "0";
-      iframe.style.border = "none";
-      document.body.appendChild(iframe);
-
-      const doc = iframe.contentWindow?.document;
-      if (!doc) {
-        window.print();
-        return;
-      }
-
-      const barcodeSvgHtml = generateBarcodeSvg(barcodeValue, {
-        height: 40,
-        width: 1.8,
-        margin: 10,
-        displayValue: false,
-        background: "#ffffff",
-        lineColor: "#000000",
-      });
-
-      // Generate stickers HTML according to the chosen quantity - strictly barcode only without price
-      const stickersHtml = Array.from({ length: Math.max(1, Math.min(100, quantity)) })
-        .map(
-          () => `
-          <div class="label-sticker">
-            ${
-              showName
-                ? `<div class="prod-title">${product.name}</div>
-                   <div class="prod-sub">${product.brand || ""} ${product.sku ? `· ${product.sku}` : ""}</div>`
-                : ""
-            }
-            <div class="barcode-wrapper">
-              ${barcodeSvgHtml}
-            </div>
-            <div class="barcode-digits">${barcodeValue}</div>
-          </div>
-        `
-        )
-        .join("\n");
-
-      doc.open();
-      doc.write(`
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <title>Código de barra - ${product.name}</title>
-            <meta charset="utf-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <style>
-              @page {
-                size: auto;
-                margin: 4mm;
-              }
-              * {
-                box-sizing: border-box;
-                -webkit-print-color-adjust: exact !important;
-                print-color-adjust: exact !important;
-              }
-              body {
-                margin: 0;
-                padding: 0;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                background: white !important;
-                color: black !important;
-                display: flex;
-                flex-wrap: wrap;
-                gap: 4mm;
-                align-items: flex-start;
-                justify-content: flex-start;
-              }
-              .label-sticker {
-                width: 54mm;
-                min-height: 28mm;
-                max-width: 58mm;
-                padding: 2.5mm;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                text-align: center;
-                border: 1px dashed #d1d5db;
-                border-radius: 4px;
-                page-break-inside: avoid;
-                margin: 0;
-              }
-              @media print {
-                .label-sticker {
-                  border: none !important;
-                }
-              }
-              .prod-title {
-                font-size: 11px;
-                font-weight: 800;
-                line-height: 1.1;
-                max-width: 50mm;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                margin-bottom: 1px;
-              }
-              .prod-sub {
-                font-size: 8.5px;
-                color: #4b5563;
-                margin-bottom: 2px;
-                max-width: 50mm;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-              }
-              .barcode-wrapper {
-                width: 100%;
-                max-width: 50mm;
-                height: 13mm;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                margin: 0.5mm 0;
-              }
-              .barcode-wrapper svg {
-                max-width: 100%;
-                height: 100%;
-                max-height: 13mm;
-                display: block;
-                margin: 0 auto;
-                shape-rendering: crispEdges !important;
-              }
-              .barcode-digits {
-                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-                font-size: 10.5px;
-                font-weight: 700;
-                letter-spacing: 0.12em;
-                margin-top: 1px;
-              }
-              .prod-price {
-                font-size: 11px;
-                font-weight: 900;
-                margin-top: 2px;
-              }
-            </style>
-          </head>
-          <body>
-            ${stickersHtml}
-          </body>
-        </html>
-      `);
-      doc.close();
-
-      setTimeout(() => {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        setTimeout(() => {
-          iframe.remove();
-        }, 1500);
-      }, 350);
+      const { pdf, totalLabels, totalPages } = generateThermalBarcodePdf(
+        queue.map((item) => ({
+          name: item.name,
+          model: item.model,
+          barcode: item.barcode,
+          quantity: item.quantity,
+        }))
+      );
+      const baseName =
+        queue.length === 1
+          ? (queue[0].model || queue[0].barcode || queue[0].name).replace(/[^a-zA-Z0-9_-]/g, "_")
+          : `lote_${queue.length}_productos`;
+      pdf.save(`etiquetas_65x20_${baseName}_${totalLabels}u.pdf`);
+      toast.success(
+        `PDF vectorial generado: ${totalLabels} ${totalLabels === 1 ? "etiqueta" : "etiquetas"} en ${totalPages} ${totalPages === 1 ? "página" : "páginas"} (65 × 20 mm)`
+      );
     } catch (err: any) {
-      toast.error(err.message || "Error al imprimir el código");
+      toast.error(err?.message || "No se pudo descargar el PDF de etiquetas");
     }
   };
 
+  const handlePrintPdf = () => {
+    if (!pdfUrl) {
+      toast.error("El PDF todavía no está listo para imprimir.");
+      return;
+    }
+
+    try {
+      // Imprimir directamente el PDF vectorial generado (evita que Chrome reacomode HTML)
+      const frame = pdfFrameRef.current;
+      if (frame?.contentWindow) {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+        return;
+      }
+    } catch {
+      // Fallback: abrir el Blob PDF en nueva pestaña para imprimir a escala 100%
+    }
+
+    window.open(pdfUrl, "_blank", "noopener,noreferrer");
+  };
+
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(barcodeValue);
+    const primaryCode = queue[0]?.barcode || product.barcode || product.sku || "";
+    navigator.clipboard.writeText(primaryCode);
     setCopied(true);
-    toast.success(`Código ${barcodeValue} copiado al portapapeles`);
+    toast.success(`Código ${primaryCode} copiado al portapapeles`);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const primaryValidation = queueValidations[0];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md p-6">
+      <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-2xl p-6">
         <DialogHeader>
-          <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-wider">
-            <Barcode className="size-4" />
-            Etiqueta individual
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-wider">
+              <Barcode className="size-4" />
+              Etiquetas Térmicas Doble Columna · TT434B
+            </div>
+            <Badge variant="outline" className="font-mono text-[10px]">
+              {THERMAL_LABEL_SPEC.pageWidthMm} × {THERMAL_LABEL_SPEC.pageHeightMm} mm · Escala 100%
+            </Badge>
           </div>
           <DialogTitle className="text-lg font-black text-foreground">
-            Imprimir Código de Barras
+            Imprimir Códigos de Barras (PDF Vectorial)
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Imprimí únicamente la etiqueta con el código de barra para este producto (apto impresoras térmicas y estándar).
+            Genera un PDF vectorial exacto de 65 × 20 mm por fila (2 columnas) sin márgenes ni bordes. Imprimí a escala real del 100%.
           </DialogDescription>
         </DialogHeader>
 
-        {/* Live Sticker Preview Box */}
-        <div className="my-3 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border/80 bg-slate-50/60 dark:bg-slate-900/40 p-5">
-          <div
-            ref={previewRef}
-            className="w-full max-w-[240px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-4 shadow-sm flex flex-col items-center justify-center text-center text-slate-900 dark:text-slate-100"
-          >
-            {showName && (
-              <>
-                <p className="font-extrabold text-sm truncate max-w-[210px] leading-tight" title={product.name}>
-                  {product.name}
-                </p>
-                <p className="text-[10px] text-muted-foreground truncate max-w-[210px] mb-1">
-                  {product.brand} · {product.color || product.sku}
-                </p>
-              </>
-            )}
-
-            <div className="w-full h-14 my-1 flex items-center justify-center bg-white rounded-lg p-1">
-              <BarcodeView
-                value={barcodeValue}
-                className="h-full w-full max-w-[210px]"
-                height={38}
-                width={1.7}
-                margin={10}
-              />
-            </div>
-
-            <p className="font-mono text-xs font-bold tracking-widest mt-1">
-              {barcodeValue}
-            </p>
-          </div>
-          <span className="text-[11px] text-muted-foreground mt-2 font-medium">
-            {isValidEan13(barcodeValue)
-              ? "Vista previa exacta: EAN-13 Oficial GS1 con zona de silencio (100% lectura láser/CCD)"
-              : "Vista previa exacta: Code 128 Industrial con zona de silencio (100% lectura láser/CCD)"}
-          </span>
-        </div>
-
-        {/* Configuration Options */}
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="font-semibold block mb-1 text-muted-foreground">
-              Cantidad de etiquetas a imprimir
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                min={1}
-                max={100}
-                value={quantity}
-                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
-                className="h-9 text-xs font-bold w-32"
-              />
+        {/* Cola de productos a imprimir (permite 1 o varios productos en la misma fila) */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+              <Layers className="size-3.5 text-primary" />
+              Cola de etiquetas ({pdfStats.totalLabels} {pdfStats.totalLabels === 1 ? "etiqueta" : "etiquetas"} →{" "}
+              {pdfStats.totalPages} {pdfStats.totalPages === 1 ? "página" : "páginas"})
+            </span>
+            <div className="flex items-center gap-1.5">
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-9 px-3 text-xs font-semibold"
-                onClick={() => setQuantity(product.total_stock || 1)}
-                title="Imprimir tantas etiquetas como stock haya"
+                size="xs"
+                onClick={applyStockToAll}
+                className="h-7 px-2.5 text-[11px] font-semibold"
+                title="Asignar la cantidad según el stock disponible de cada producto"
               >
-                Cantidad según stock ({product.total_stock || 1} pares)
+                Según stock
               </Button>
+              {products.length > 1 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setShowAddPicker((prev) => !prev)}
+                  className="h-7 px-2.5 text-[11px] font-semibold gap-1 border-primary/40 text-primary hover:bg-primary/10"
+                >
+                  <Plus className="size-3" />
+                  Agregar otro producto
+                </Button>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-t pt-2 text-xs">
-            <label className="flex items-center gap-2 cursor-pointer font-medium">
-              <input
-                type="checkbox"
-                checked={showName}
-                onChange={(e) => setShowName(e.target.checked)}
-                className="rounded border-border text-primary focus:ring-primary size-3.5"
-              />
-              <span>Incluir nombre y marca del calzado</span>
-            </label>
+          {/* Buscador para agregar otros productos a la misma fila */}
+          {showAddPicker && (
+            <div className="rounded-xl border border-primary/30 bg-primary/5 p-2.5 space-y-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+                <Input
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
+                  placeholder="Buscar producto por nombre, modelo/SKU o código de barras..."
+                  className="h-8 pl-8 text-xs bg-background"
+                  autoFocus
+                />
+              </div>
+              <div className="max-h-36 overflow-y-auto divide-y divide-border/50 rounded-lg border bg-background">
+                {availableToAdd.length === 0 ? (
+                  <p className="p-2.5 text-center text-[11px] text-muted-foreground">
+                    No se encontraron productos disponibles para agregar.
+                  </p>
+                ) : (
+                  availableToAdd.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => addProductToQueue(p)}
+                      className="w-full px-2.5 py-1.5 text-left hover:bg-muted/60 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-foreground truncate">{p.name}</p>
+                        <p className="text-[10px] font-mono text-muted-foreground truncate">
+                          {[p.sku, p.barcode].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-bold text-primary flex items-center gap-0.5">
+                        <Plus className="size-3" /> Sumar
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
+          {/* Lista de productos en cola */}
+          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+            {queue.map((item, idx) => {
+              const val = queueValidations[idx];
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-xl border bg-card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-foreground truncate max-w-[240px]">
+                        {item.name}
+                      </span>
+                      {item.model && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                          {item.model}
+                        </span>
+                      )}
+                      <Badge
+                        variant="outline"
+                        className={`text-[9.5px] h-4 px-1.5 font-mono ${
+                          val?.isValidEan13
+                            ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+                            : "border-amber-500/40 text-amber-700 dark:text-amber-400"
+                        }`}
+                      >
+                        {val?.format || "EAN13"}
+                      </Badge>
+                    </div>
+                    <p className="text-[10.5px] font-mono text-muted-foreground mt-0.5">
+                      Código: <strong>{val?.displayCode || item.barcode}</strong> · Stock: {item.stock} u.
+                    </p>
+                    {val?.warning && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-400 flex items-center gap-1 mt-0.5">
+                        <AlertTriangle className="size-3 shrink-0" />
+                        {val.warning}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => updateItemQuantity(item.id, Math.max(1, item.stock || 1))}
+                      className="h-8 px-2 text-[10.5px] font-semibold"
+                      title={`Usar stock disponible (${item.stock || 1})`}
+                    >
+                      Stock ({item.stock || 1})
+                    </Button>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={item.quantity}
+                      onChange={(e) => updateItemQuantity(item.id, Number(e.target.value))}
+                      className="h-8 w-16 text-center font-mono font-bold text-xs"
+                      aria-label={`Cantidad para ${item.name}`}
+                    />
+                    {queue.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeItemFromQueue(item.id)}
+                        className="size-8 text-muted-foreground hover:text-destructive"
+                        title="Quitar de la cola"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Vista previa real del PDF generado (65 × 20 mm por página) */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-foreground flex items-center gap-1.5">
+              <FileText className="size-3.5 text-primary" />
+              Vista previa real del PDF vectorial
+            </span>
             <button
               type="button"
               onClick={handleCopyCode}
-              className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-semibold"
+              className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-semibold cursor-pointer"
             >
               {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
               {copied ? "Copiado" : "Copiar código"}
             </button>
           </div>
+
+          <div className="rounded-xl border bg-muted/40 overflow-hidden">
+            {pdfUrl ? (
+              <iframe
+                ref={pdfFrameRef}
+                src={`${pdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+                title="Vista previa PDF de etiquetas 65x20 mm"
+                className="w-full h-56 sm:h-64 bg-slate-200 dark:bg-slate-900 border-0"
+              />
+            ) : (
+              <div className="h-44 flex items-center justify-center text-xs text-muted-foreground">
+                Generando vista previa vectorial…
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>
+              {primaryValidation?.isValidEan13
+                ? "EAN-13 vectorial (módulo 0.254 mm · altura 7.25 mm · sin deformación)"
+                : "Code 128 vectorial (código original preservado · sin deformación)"}
+            </span>
+            <span className="font-mono font-semibold">
+              {pdfStats.totalLabels % 2 === 1
+                ? "Cantidad impar: última página solo columna izquierda"
+                : "Filas completas (2 columnas por página)"}
+            </span>
+          </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="mt-4 flex items-center justify-end gap-2 border-t pt-3">
+        {/* Botones de acción */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <Button
             type="button"
             variant="outline"
@@ -329,14 +474,27 @@ export function ProductBarcodeModal({
           >
             Cerrar
           </Button>
-          <Button
-            type="button"
-            onClick={handlePrintOnlyBarcode}
-            className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 text-xs h-9 font-bold"
-          >
-            <Printer className="size-3.5" />
-            Imprimir {quantity > 1 ? `${quantity} etiquetas` : "código de barra"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadPdf}
+              disabled={pdfStats.totalLabels === 0}
+              className="gap-1.5 text-xs h-9 font-bold"
+            >
+              <Download className="size-3.5" />
+              Descargar PDF ({pdfStats.totalPages} {pdfStats.totalPages === 1 ? "pág." : "págs."})
+            </Button>
+            <Button
+              type="button"
+              onClick={handlePrintPdf}
+              disabled={!pdfUrl || pdfStats.totalLabels === 0}
+              className="gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs h-9 font-bold"
+            >
+              <Printer className="size-3.5" />
+              Imprimir {pdfStats.totalLabels} {pdfStats.totalLabels === 1 ? "etiqueta" : "etiquetas"}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
